@@ -74,13 +74,16 @@
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>建立WebSocket伺服器</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>建立WebSocket伺服器</p>
+<p>任一連線之WebSocket錯誤(如不合規之框)只關閉該連線並發出error事件，不影響其餘連線與行程；
+收到違規封包(標頭格式不符、缺片、重複、亂序、超過上限、合併後無法解析為物件)時，發出error事件{ msg: 'invalid packet' }(不附收到之內容)並以關閉碼1008關閉該連線；
+監聽者拋錯不使行程結束，改以error事件{ msg: 'listener error', err }發出。</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line69">line 69</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line79">line 79</a>
     </li></ul></dd>
     
 
@@ -297,7 +300,167 @@
                 </td>
             
 
-            <td class="description last"><p>輸入傳輸封包長度整數，預設為1000000</p></td>
+            <td class="description last"><p>輸入傳輸封包長度整數，預設為1000000，非正整數時每次傳送皆發出error事件並改用1000000</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>maxMessageBytes</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>104857600</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入單一連線接收中之訊息累計長度上限整數，同時作為ws之maxPayload，預設為104857600(100 MiB)，無效值改用預設</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>maxPending</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>16</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入單一連線接收中之訊息數上限整數，範圍1至256，預設為16，無效值改用預設</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>debug</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入是否於選項值無效而改用預設時輸出提示，須為true才生效，預設false</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>funLog</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>null</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入提示輸出函數，格式為(msg, { fn, reason, key })=&gt;{}，未給則用console.warn，預設null</p></td>
         </tr>
 
     
@@ -394,7 +557,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line347">line 347</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line418">line 418</a>
     </li></ul></dd>
     
 
@@ -534,7 +697,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line331">line 331</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line402">line 402</a>
     </li></ul></dd>
     
 
@@ -674,7 +837,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line175">line 175</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line193">line 193</a>
     </li></ul></dd>
     
 
@@ -764,7 +927,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line344">line 344</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line415">line 415</a>
     </li></ul></dd>
     
 
@@ -904,7 +1067,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line160">line 160</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line175">line 175</a>
     </li></ul></dd>
     
 
@@ -1044,7 +1207,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line318">line 318</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line389">line 389</a>
     </li></ul></dd>
     
 
@@ -1256,7 +1419,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line143">line 143</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line156">line 156</a>
     </li></ul></dd>
     
 
@@ -1345,7 +1508,7 @@
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:43:51 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 08:47:19 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
