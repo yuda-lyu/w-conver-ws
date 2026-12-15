@@ -50,17 +50,27 @@ import get from 'lodash-es/get.js'
 // import genPm from 'wsemi/src/genPm.mjs'
 // import urlParse from 'wsemi/src/urlParse.mjs'
 import evem from 'wsemi/src/evem.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import sendSplitData from './sendSplitData.mjs'
-import mergeSplitData from './mergeSplitData.mjs'
+import createMergeSplitData from './mergeSplitData.mjs'
+import genEeEmit from './genEeEmit.mjs'
 
 
 /**
  * 建立WebSocket伺服器
  *
+ * 任一連線之WebSocket錯誤(如不合規之框)只關閉該連線並發出error事件，不影響其餘連線與行程；
+ * 收到違規封包(標頭格式不符、缺片、重複、亂序、超過上限、合併後無法解析為物件)時，發出error事件{ msg: 'invalid packet' }(不附收到之內容)並以關閉碼1008關閉該連線；
+ * 監聽者拋錯不使行程結束，改以error事件{ msg: 'listener error', err }發出。
+ *
  * @class
  * @param {Object} [opt={}] 輸入設定物件，預設{}
  * @param {Integer} [opt.port=8080] 輸入WebSocket伺服器所在port，預設8080
- * @param {Integer} [opt.strSplitLength=1000000] 輸入傳輸封包長度整數，預設為1000000
+ * @param {Integer} [opt.strSplitLength=1000000] 輸入傳輸封包長度整數，預設為1000000，非正整數時每次傳送皆發出error事件並改用1000000
+ * @param {Integer} [opt.maxMessageBytes=104857600] 輸入單一連線接收中之訊息累計長度上限整數，同時作為ws之maxPayload，預設為104857600(100 MiB)，無效值改用預設
+ * @param {Integer} [opt.maxPending=16] 輸入單一連線接收中之訊息數上限整數，範圍1至256，預設為16，無效值改用預設
+ * @param {Boolean} [opt.debug=false] 輸入是否於選項值無效而改用預設時輸出提示，須為true才生效，預設false
+ * @param {Function} [opt.funLog=null] 輸入提示輸出函數，格式為(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳通訊物件，可監聽事件open、error、clientChange、execute、broadcast、deliver，可使用函數broadcast
  * @example
  *
@@ -120,26 +130,29 @@ function WConverwsServer(opt = {}) {
     if (!opt.port) {
         opt.port = 8080
     }
-    if (!opt.strSplitLength) {
+    if (opt.strSplitLength === undefined || opt.strSplitLength === null) { //0、空字串等無效值不在此靜默改用預設, 交由sendSplitData每次送出時通報
         opt.strSplitLength = 1000000
     }
+
+
+    //rd, 讀取新增之選項, 不改寫呼叫端傳入之opt
+    let rd = getOptReader('w-converws server', opt)
+    let maxMessageBytes = rd.int('maxMessageBytes', 104857600, { use: 'safe', min: 1 }, 'a positive safe integer')
+    let maxPending = rd.int('maxPending', 16, { use: 'safe', min: 1, max: 256 }, 'an integer from 1 to 256')
 
 
     //ee
     let ee = evem()
 
 
-    //eeEmit
-    let eeEmit = (name, ...args) => {
-        setTimeout(() => {
-            ee.emit(name, ...args)
-        }, 1)
-    }
+    //eeEmit, 逐一派發, 監聽者拋錯不使行程結束
+    let eeEmit = genEeEmit(ee)
 
 
     //serverSettings
     let serverSettings = {
         port: opt.port,
+        maxPayload: Math.min(maxMessageBytes, 2147483647), //預設值與ws預設(100 MiB)相同; ws以「| 0」取整, 超過2^31-1者會變負數而使上限失效, 故以2^31-1為頂
         perMessageDeflate: {
             zlibDeflateOptions: {
                 // See zlib defaults.
@@ -191,7 +204,9 @@ function WConverwsServer(opt = {}) {
     function open() {
         eeEmit('open')
     }
-    open()
+    wss.on('listening', function () {
+        open() //於實際監聽(listening)後才發出, 啟動失敗者不發出
+    })
 
 
     /**
@@ -208,6 +223,9 @@ function WConverwsServer(opt = {}) {
     function error(err) {
         eeEmit('error', err)
     }
+    wss.on('error', function (err) {
+        error({ msg: 'can not create websocket', err }) //如EADDRINUSE, 不使行程結束
+    })
 
 
     /**
@@ -232,6 +250,20 @@ function WConverwsServer(opt = {}) {
         //console.log('connection', req.connection.remoteAddress)
 
 
+        //error, 須先於任何其他處理掛上, 否則任一連線之ws錯誤(如不合規之框)會使行程結束; 該連線由ws自行關閉, 其餘連線照常服務
+        wsc.on('error', function (err) {
+            error({ msg: 'websocket error', err })
+        })
+
+
+        //merger, 每條連線各自一份封包合併暫存, 連線關閉即整份釋放
+        let merger = createMergeSplitData({ maxMessageBytes, maxPending })
+
+
+        //bInvalid, 是否已判定違規而關閉中
+        let bInvalid = false
+
+
         //client connected
         clients.push(wsc)
         clientChange()
@@ -239,6 +271,12 @@ function WConverwsServer(opt = {}) {
 
         //client close
         wsc.on('close', function () {
+
+            //釋放暫存
+            merger.clear()
+
+            //移除該連線之triggerBroadcast監聽
+            ee.removeListener('triggerBroadcast', triggerBroadcast)
 
             //刪除ws
             clients = clients.filter(function(wst) {
@@ -318,11 +356,44 @@ function WConverwsServer(opt = {}) {
         }
 
 
+        function invalid() {
+
+            //已判定違規而關閉中, 其後收到之封包一律丟棄
+            bInvalid = true
+
+            //釋放暫存
+            merger.clear()
+
+            //error, 不附收到之內容
+            error({ msg: 'invalid packet' })
+
+            //以關閉碼1008關閉該連線
+            wsc.close(1008)
+
+        }
+
+
         function message(message) {
             //console.log('message', message)
 
-            //mergeSplitData
-            mergeSplitData(message, parserData)
+            //已判定違規而關閉中
+            if (bInvalid) {
+                return
+            }
+
+            //merge
+            let r = merger.merge(message)
+
+            //違規
+            if (r.type === 'invalid') {
+                invalid()
+                return
+            }
+
+            //parserData
+            if (r.type === 'data') {
+                parserData(r.data)
+            }
 
         }
         wsc.on('message', message)
@@ -425,7 +496,7 @@ export default WConverwsServer
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:43:51 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 08:47:19 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

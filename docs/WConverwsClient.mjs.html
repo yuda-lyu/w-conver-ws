@@ -50,18 +50,30 @@ import get from 'lodash-es/get.js'
 import genPm from 'wsemi/src/genPm.mjs'
 import genID from 'wsemi/src/genID.mjs'
 import Evem from 'wsemi/src/evem.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import sendSplitData from './sendSplitData.mjs'
-import mergeSplitData from './mergeSplitData.mjs'
+import createMergeSplitData from './mergeSplitData.mjs'
+import genEeEmit from './genEeEmit.mjs'
 
 
 /**
  * 建立WebSocket使用者(Node.js與Browser)端物件
  *
+ * 收到違規封包(標頭格式不符、缺片、重複、亂序、超過上限、合併後無法解析為物件)時，發出error事件{ msg: 'invalid packet' }(不附收到之內容)，
+ * 其後關閉連線並依原有機制重連，每次連線各自一份封包合併暫存；
+ * 監聽者拋錯不使行程結束，改以error事件{ msg: 'listener error', err }發出。
+ * execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、false、''、null時原樣resolve，結果為undefined時resolve為undefined；
+ * 資料無法序列化(如含BigInt、循環參照)而無法送出時，execute之Promise會reject 'can not send message'。
+ *
  * @class
  * @param {Object} opt 輸入設定參數物件
  * @param {String} [opt.url='ws://localhost:8080'] 輸入WebSocket伺服器ws網址，預設為'ws://localhost:8080'
  * @param {String} [opt.token='*'] 輸入使用者認證用token，預設為'*'
- * @param {Integer} [opt.strSplitLength=1000000] 輸入傳輸封包長度整數，預設為1000000
+ * @param {Integer} [opt.strSplitLength=1000000] 輸入傳輸封包長度整數，預設為1000000，非正整數時每次傳送皆發出error事件並改用1000000
+ * @param {Integer} [opt.maxMessageBytes=104857600] 輸入單一連線接收中之訊息累計長度上限整數，預設為104857600(100 MiB)，無效值改用預設
+ * @param {Integer} [opt.maxPending=16] 輸入單一連線接收中之訊息數上限整數，範圍1至256，預設為16，無效值改用預設
+ * @param {Boolean} [opt.debug=false] 輸入是否於選項值無效而改用預設時輸出提示，須為true才生效，預設false
+ * @param {Function} [opt.funLog=null] 輸入提示輸出函數，格式為(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳通訊物件，可監聽事件open、openOnce、close、error、reconn、broadcast、deliver，可使用函數execute、broadcast、deliver
  * @example
  *
@@ -128,12 +140,14 @@ function WConverwsClient(opt) {
     let ev = new Evem()
 
 
-    //eeEmit
-    let eeEmit = (name, ...args) => {
-        setTimeout(() => {
-            ee.emit(name, ...args)
-        }, 1)
-    }
+    //eeEmit, 逐一派發, 監聽者拋錯不使行程結束
+    let eeEmit = genEeEmit(ee)
+
+
+    //rd, 讀取新增之選項, 不改寫呼叫端傳入之opt
+    let rd = getOptReader('w-converws client', opt)
+    let maxMessageBytes = rd.int('maxMessageBytes', 104857600, { use: 'safe', min: 1 }, 'a positive safe integer')
+    let maxPending = rd.int('maxPending', 16, { use: 'safe', min: 1, max: 256 }, 'an integer from 1 to 256')
 
 
     function core() {
@@ -146,7 +160,7 @@ function WConverwsClient(opt) {
         if (!opt.token) {
             opt.token = '*'
         }
-        if (!opt.strSplitLength) {
+        if (opt.strSplitLength === undefined || opt.strSplitLength === null) { //0、空字串等無效值不在此靜默改用預設, 交由sendSplitData每次送出時通報
             opt.strSplitLength = 1000000
         }
 
@@ -187,6 +201,18 @@ function WConverwsClient(opt) {
             reconn()
             return
         }
+
+
+        //wscNow, 本次連線之WebSocket, 重連後wsc會被取代, 故違規時須關閉本次連線者
+        let wscNow = wsc
+
+
+        //merger, 每次連線各自一份封包合併暫存, 連線關閉即整份釋放
+        let merger = createMergeSplitData({ maxMessageBytes, maxPending })
+
+
+        //bInvalid, 是否已判定違規而關閉中
+        let bInvalid = false
 
 
         /**
@@ -233,6 +259,10 @@ function WConverwsClient(opt) {
          */
         function onClose() {} onClose()
         function close() {
+
+            //釋放暫存
+            merger.clear()
+
             eeEmit('close')
             reconn()
         }
@@ -255,11 +285,44 @@ function WConverwsClient(opt) {
         }
 
 
+        function invalid() {
+
+            //已判定違規而關閉中, 其後收到之封包一律丟棄
+            bInvalid = true
+
+            //釋放暫存
+            merger.clear()
+
+            //error, 不附收到之內容
+            eeEmit('error', { msg: 'invalid packet' })
+
+            //關閉連線, 關閉後之重連維持現行(close事件會觸發reconn)
+            wscNow.close()
+
+        }
+
+
         function message(message) {
             //console.log('message', message)
 
-            //mergeSplitData
-            mergeSplitData(message, parserData)
+            //已判定違規而關閉中
+            if (bInvalid) {
+                return
+            }
+
+            //merge
+            let r = merger.merge(message)
+
+            //違規
+            if (r.type === 'invalid') {
+                invalid()
+                return
+            }
+
+            //parserData
+            if (r.type === 'data') {
+                parserData(r.data)
+            }
 
         }
 
@@ -272,10 +335,11 @@ function WConverwsClient(opt) {
             //emit
             if (_mode === 'execute') {
 
-                if (get(data, '_id') &amp;&amp; get(data, 'output')) {
+                //_id
+                let _id = get(data, '_id')
 
-                    //_id
-                    let _id = get(data, '_id')
+                //以回覆帶_id判定為執行結果, 不以output之真假判定, 故0、false、''、null原樣resolve, 無output鍵(序列化後undefined)resolve為undefined
+                if (typeof _id === 'string' &amp;&amp; _id !== '') {
 
                     //output
                     let output = get(data, 'output')
@@ -287,7 +351,7 @@ function WConverwsClient(opt) {
                 else {
                     //無效資料
 
-                    eeEmit('error', { msg: 'can not find _id and output in data', err: data })
+                    eeEmit('error', { msg: 'can not find _id and output in data', err: data }) //訊息維持現行(下游文件有列), 現僅_id缺漏或非字串時發出
 
                 }
 
@@ -314,16 +378,17 @@ function WConverwsClient(opt) {
         function sendData(data, cbProgress) {
             if (wsc.readyState === wsc.OPEN) {
 
-                //sendSplitData
-                sendSplitData(wsc, opt.strSplitLength, data, cbProgress, function (err) {
+                //sendSplitData, 資料無法序列化而未送出時回傳false
+                return sendSplitData(wsc, opt.strSplitLength, data, cbProgress, function (err) {
                     eeEmit('error', { msg: 'can not send message', err })
                 })
 
             }
+            return null //連線未開啟, 維持現行不送出亦不通報
         }
 
 
-        function triggerExecute(func, input = null, cbResult, cbProgress) {
+        function triggerExecute(func, input = null, cbResult, cbProgress, cbReject) {
 
             //_id
             let _id = genID()
@@ -337,7 +402,15 @@ function WConverwsClient(opt) {
             }
 
             //sendData
-            sendData(msg, cbProgress)
+            let bSent = sendData(msg, cbProgress)
+
+            //因無法序列化而未送出, 不會有回覆, 故reject而非永久懸置
+            if (bSent === false) {
+                if (typeof cbReject === 'function') {
+                    cbReject('can not send message')
+                }
+                return
+            }
 
             //等待結果回傳
             ev.on(_id, function (output) {
@@ -443,7 +516,10 @@ function WConverwsClient(opt) {
             function(output) { //結果用promise回傳
                 pm.resolve(output)
             },
-            cbProgress //傳輸進度用cb回傳
+            cbProgress, //傳輸進度用cb回傳
+            function(err) { //未送出時用promise回傳
+                pm.reject(err)
+            }
         )
         return pm
     }
@@ -520,7 +596,7 @@ export default WConverwsClient
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:43:51 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 08:47:19 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
