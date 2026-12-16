@@ -5,75 +5,79 @@
         <meta http-equiv="content-type" content="text/html charset=UTF-8" />
         <title>w-converws</title>
 
-        <script nomodule src="https://cdn.jsdelivr.net/npm/@babel/polyfill/dist/polyfill.min.js"></script>
-
-        <script src="https://yuda-lyu.github.io/wsemi/dist/wsemi.umd.js"></script>
-        
         <script src="dist/w-converws-client.umd.js"></script>
 
-        <script src="https://yuda-lyu.github.io/w-consolelog/dist/w-consolelog.umd.js"></script>
-        <script>
-            console.log = window['w-consolelog']
-        </script>
-        
         <script>
 
+            //log, 同時輸出至console與頁面
+            function log() {
+                console.log.apply(console, arguments)
+                let el = document.getElementById('log')
+                if (el) {
+                    let s = Array.prototype.map.call(arguments, function(v) {
+                        return typeof v === 'string' ? v : JSON.stringify(v)
+                    }).join(' ')
+                    el.textContent += s + '\n'
+                }
+            }
+
             let opt = {
-                url: 'ws://localhost:8080',
-                token: '*',
+                url: 'ws://127.0.0.1:8080',
+                getToken: function() {
+                    return 'demo-token' //送出 authorization: 'Bearer demo-token'
+                },
             }
 
             //new
-            let WConverwsClient=window['w-converws-client']
+            let WConverwsClient = window['w-converws-client']
             let wo = new WConverwsClient(opt)
 
-            wo.on('open', function() {
-                console.log('client web: open')
-            })
-            wo.on('openOnce', function() {
-                console.log('client web: openOnce')
+            wo.on('connOpen', function() {
+                log('client web: connOpen')
 
                 //execute
                 wo.execute('add', { p1: 1, p2: 2 },
-                    function (prog) {
-                        console.log('client web: execute prog=', prog)
+                    function(o) {
+                        log('client web: execute prog=', o.prog)
                     })
                     .then(function(r) {
-                        console.log('client web: execute: add=', r)
+                        log('client web: execute: add=', r)
+                    })
+                    .catch(function(err) {
+                        log('client web: execute failed', err) //固定詞彙或伺服端pm.reject之值
                     })
 
-                //broadcast
-                wo.broadcast('client web: broadcast: hi', function (prog) {
-                    console.log('client web: broadcast prog=', prog)
-                })
+                //push, mode為'broadcast'或'deliver'(預設)
+                wo.push('client web: push: hi', function(o) {
+                    log('client web: push prog=', o.prog)
+                }, { mode: 'broadcast' })
+                    .then(function() {
+                        log('client web: pushed')
+                    })
+                    .catch(function(err) {
+                        log('client web: push failed', err) //固定詞彙(如'closed'、'disconnected')
+                    })
 
-                //deliver
-                wo.deliver('client web: deliver: hi', function (prog) {
-                    console.log('client web: deliver prog=', prog)
-                })
-
             })
-            wo.on('close', function() {
-                console.log('client web: close')
+            wo.on('connClose', function(reason) {
+                log('client web: connClose', reason)
             })
-            wo.on('error', function(err) {
-                console.log('client web: error=', err)
+            wo.on('connReconnect', function() {
+                log('client web: connReconnect')
             })
-            wo.on('reconn', function() {
-                console.log('client web: reconn')
+            wo.on('error', function(msg) {
+                log('client web: error=', msg)
             })
-            wo.on('broadcast', function(data) {
-                console.log('client web: broadcast=', data)
+            wo.on('serverPush', function(data, ctx) {
+                log('client web: serverPush=', ctx.mode, data)
             })
-            // wo.on('deliver', function(data) { //伺服器目前無法針對client直接deliver
-            //     console.log('client web: deliver=', data)
-            // })
 
         </script>
 
     </head>
 
     <body>
+        <pre id="log"></pre>
     </body>
 
 </html>

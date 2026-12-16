@@ -2,53 +2,55 @@ import WConverwsClient from './src/WConverwsClient.mjs'
 //import WConverwsClient from './dist/w-converws-client.umd.js'
 
 let opt = {
-    url: 'ws://localhost:8080',
-    token: '*',
+    url: 'ws://127.0.0.1:8080',
+    getToken: () => 'demo-token', //每次(重)連線與每則請求前呼叫, 送出 authorization: 'Bearer demo-token'
 }
 
 //new
 let wo = new WConverwsClient(opt)
 
-wo.on('open', function() {
-    console.log('client nodejs[port:8080]: open')
-})
-wo.on('openOnce', function() {
-    console.log('client nodejs[port:8080]: openOnce')
+wo.on('connOpen', async function() {
+    console.log('client nodejs[port:8080]: connOpen')
 
     //execute
-    wo.execute('add', { p1: 1, p2: 2 },
-        function (prog) {
-            console.log('client nodejs[port:8080]: execute prog=', prog)
-        })
-        .then(function(r) {
-            console.log('client nodejs[port:8080]: execute: add=', r)
-        })
+    try {
+        let r = await wo.execute('add', { p1: 1, p2: 2 },
+            function ({ prog }) {
+                console.log('client nodejs[port:8080]: execute prog=', prog)
+            })
+        console.log('client nodejs[port:8080]: execute: add=', r)
+    }
+    catch (err) {
+        console.log('client nodejs[port:8080]: execute failed', err) //固定詞彙(如'disconnected'、'timeout'、'permission denied')或伺服端pm.reject之值
+        return //呼叫失敗(連線中斷、被拒、已close等)即不續做push
+    }
 
-    //broadcast
-    wo.broadcast('client nodejs[port:8080] broadcast hi', function (prog) {
-        console.log('client nodejs[port:8080]: broadcast prog=', prog)
-    })
+    //push, mode為'broadcast'或'deliver'(預設); push之失敗(如'closed'、'disconnected')同樣以reject通知
+    try {
+        await wo.push('client nodejs[port:8080] push hi', function ({ prog }) {
+            console.log('client nodejs[port:8080]: push prog=', prog)
+        }, { mode: 'broadcast' })
+        console.log('client nodejs[port:8080]: pushed')
+    }
+    catch (err) {
+        console.log('client nodejs[port:8080]: push failed', err)
+    }
 
-    //deliver
-    wo.deliver('client deliver hi', function (prog) {
-        console.log('client nodejs[port:8080]: deliver prog=', prog)
-    })
+})
+wo.on('connClose', function(reason) {
+    console.log('client nodejs[port:8080]: connClose', reason)
+})
+wo.on('connReconnect', function() {
+    console.log('client nodejs[port:8080]: connReconnect')
+})
+wo.on('error', function(msg) {
+    console.log('client nodejs[port:8080]: error=', msg)
+})
+wo.on('serverPush', async function(data, ctx) {
+    console.log('client nodejs[port:8080]: serverPush=', ctx.mode, data)
 
+    //示範用: 收到第一則伺服端推送後關閉並結束
+    await wo.close()
 })
-wo.on('close', function() {
-    console.log('client nodejs[port:8080]: close')
-})
-wo.on('error', function(err) {
-    console.log('client nodejs[port:8080]: error=', err)
-})
-wo.on('reconn', function() {
-    console.log('client nodejs[port:8080]: reconn')
-})
-wo.on('broadcast', function(data) {
-    console.log('client nodejs[port:8080]: broadcast=', data)
-})
-// wo.on('deliver', function(data) { //伺服器目前無法針對client直接deliver
-//     console.log('client nodejs[port:8080]: deliver=', data)
-// })
 
 //node scla.mjs

@@ -1,31 +1,66 @@
-# 狀態
+# w-converws 狀態
 
-本檔記載當前已開發功能之最新狀態(現況,不寫過程;過程寫入`sgud/exp/experience.md`).規則帳本(藍圖)見`sgud/rule/rulebook.md`,兩者比對即知尚未做到者.
+> 現況(2026-12-15,已改為「ws 轉接層＋共用核心 `w-convercr`(≥ 1.0.2)」,協定 2,與 1.x 不互通).藍圖見 `sgud/rule/rulebook.md`(〈核心與傳輸之界線〉、T1～T9;1.x 之 S1～S8、R1～R10 已移除,新協定下之對照見該檔〈1.x 案之對照〉).同形之範例為 `w-conversi`.
 
-## 接收端防護(遠端可觸發之崩潰、原型寫入、跨連線拼接、無上限累積之就地修補)
+## 現況
 
-| 功能 | 狀態 | 規則帳本 | 測試 |
-| --- | --- | --- | --- |
-| 伺服端每連線先掛`error`監聽,連線層錯誤不使行程結束 | 已完成 | S1 | `test/api-server-crash.test.mjs` |
-| `WebSocketServer`啟動錯誤發`error`事件,`open`於`listening`後才發 | 已完成 | S2 | `test/api-server-crash.test.mjs` |
-| 封包合併器每連線一份、規則表10列、違規即關閉(伺服端碼1008);二進位框無效UTF-8視為違規;已辨識pkid之違規連同其暫存清除;合併`join`拋錯視為違規 | 已完成 | S3(R1至R10) | `test/unit-mergeSplitData.test.mjs`、`test/api-server-protocol.test.mjs`、`test/api-client.test.mjs` |
-| 新選項`maxMessageBytes`、`maxPending`(兩端;無效值改預設,`opt.debug===true`時經`opt.funLog`通報)與`maxPayload`(夾制為2147483647) | 已完成 | S4 | 同上(含兩端〈裁示4〉debug通報列) |
-| 連線關閉即移除該連線之`triggerBroadcast`監聽 | 已完成 | S5 | `test/api-server-protocol.test.mjs` |
-| 用戶端假值(`0/false/''/null/undefined`)執行結果能落定 | 已完成 | S6 | `test/api-client.test.mjs` |
-| 送出前序列化失敗與無效`strSplitLength`(含`0`、`''`,只有`undefined`/`null`才靜默用預設)通報、用戶端`execute`未送出時reject | 已完成 | S7 | `test/unit-sendSplitData.test.mjs`、`test/api-client.test.mjs`、`test/api-server-protocol.test.mjs` |
-| 事件派發逐一隔離(`listener error`) | 已完成 | S8 | `test/api-server-protocol.test.mjs`、`test/api-client.test.mjs` |
-| 新舊版(1.0.116)互通驗證工具 | 已完成 | 0.不變量 | `node test/tools/interop.mjs <舊版根>` |
+| 功能 | 狀態 | 規則 | 測試 |
+|---|---|---|---|
+| 核心(封套、分片、組裝、預算、握手、請求與回覆、推送、取消、逾時、資源上限、違規處置、監聽者隔離、診斷遮罩、序列化) | 由 `w-convercr` 負責(本套件不提供轉出;`src/mergeSplitData.mjs`、`src/sendSplitData.mjs`、`src/genEeEmit.mjs` 已刪) | 核心 R-CR-xx | 核心之 `test/`;本套件以 `api-*` 與 `api-wiring` 經真實 ws 驗接線 |
+| 線上格式(三種二進位框:資料片、ack、控制框;兩端共用 `src/frame.mjs`) | 完成 | 〈線上格式〉 | `test/unit-frame.test.mjs`(手算之位元組向量)、`api-large`、`api-ack` |
+| 關閉碼表(1000、4001、4002、4003、4004,表外固定 4000)與用戶端之處置 | 完成 | 〈關閉碼〉 | `test/unit-frame.test.mjs`、`test/api-connection.test.mjs`(矩陣每一列) |
+| 轉接層:伺服端(自建 `http` 伺服器＋`ws` 升級、426、`ss.attach`、框 → 核心入口、`conn.sendChunk/sendControl/close/terminate`、心跳、`stop`) | 完成 | T1、T2、T7 | `test/api-wiring`、`api-lifecycle`、`api-connection`、`api-auth` |
+| 轉接層:用戶端(`getToken` → WebSocket、握手期限、hello、框 → 核心入口、重連與退避、心跳偵測、關閉碼處置、`close`) | 完成 | T1、T2、T4、T7、T8 | `test/api-wiring`、`api-connection`、`api-failure`、`api-large`、`api-browser-path` |
+| 框守門(不合格之框 → 核心 `onViolation`,不自己計數;ws 層框錯誤伺服端發一次 `error('protocol error')`) | 完成 | T3 | `test/api-wiring`(T3)、`api-protocol-malformed` |
+| 中斷情形(伺服器停止、網路中斷、不會重連、握手被拒、協定錯誤/版本不合、`close`)之落定值與是否重連 | 完成 | T4 | `test/api-connection.test.mjs`、`api-wiring` |
+| 事件介面(`Evem`) | 完成 | T5 | `test/api-wiring.test.mjs`(T5)、`api-failure` |
+| 詞彙(reject 值、`error`、`connClose` 取核心 `ERR_CODES`) | 完成 | 〈失敗通道〉 | `test/api-failure`、`api-diag`、`api-connection` |
+| 身分:`getToken`(握手＋每請求)、`verifyConn`(握手＋每請求);權杖在 hello 之 `authorization`,不放網址 | 完成 | 〈身分驗證責任〉;核心 R-CR-09、R-CR-10 | `test/api-auth.test.mjs` |
+| 推送(`pushAll`、`pushTo`、用戶端 `push`、`stop()` 後同一同步堆疊內之推送被拒) | 完成 | 〈推送〉 | `test/api-push.test.mjs` |
+| 上限與資源(單框 `chunkBytes + 128`、`maxMessageBytes`、名額、視窗、不協商壓縮) | 完成 | 〈上限與資源〉 | `test/api-large`、`api-protocol-malformed`、`unit-opt` |
+| 對端敵意輸入不使行程結束、不跨連線拼接、不寫入原型 | 完成 | 〈遠端輸入〉 | `test/api-protocol-malformed.test.mjs` |
+| 心跳(伺服端 ws ping＋控制框 ping,連續兩個完整間隔無來訊即中斷;對端之 ws ping 亦為來訊;用戶端依 hello 之 `heartbeatMs`〔未帶或 0 不偵測;給了而非 0 或 1000～600000 者計違規〕自建立計時器起算偵測) | 完成 | 〈生命週期〉 | `test/api-connection`、`api-browser-path`、`api-wiring` |
+| 故障隔離(核心入口或傳輸物件非預期拋錯:不使行程結束、不跳過收尾、`stop()`/`close()` 仍 resolve) | 完成 | 〈故障隔離〉 | `test/api-fault.test.mjs` |
+| 重連退避(`reconnection*`)、握手期限(自建立 WebSocket 起算)、舊連線遲到事件丟棄 | 完成 | 〈用戶端傳輸〉、T1 | `test/api-connection`、`api-wiring` |
+| 瀏覽器分支(`w-websocket-client` 原生 `WebSocket`、`binaryType='arraybuffer'`) | 完成(以 Node 內建 `WebSocket` 於子行程驗,未開真瀏覽器) | 〈用戶端傳輸〉 | `test/api-browser-path.test.mjs` |
+| opt 讀取(`readSessionOpt` 後讀傳輸專屬鍵;`strSplitLength`、`token`、`maxPending`、`maxPayload` 已移除而同步拋錯) | 完成 | T8 | `test/unit-opt.test.mjs` |
+| 建置入口匯出形式單一(Server／Client 只有 `default`);`dist/` 兩個 UMD 可載入並往返 | 完成;`toolg/gDistRollup.mjs` 之 `external`/`globals` 增 `http` | 〈進入檔〉、〈建置〉 | `test/unit-entry.test.mjs`、`test/api-dist.test.mjs` |
+| README(定位、與 `w-conversi` 之差別、API、身分驗證責任、失敗通道、重連與關閉碼、線上格式、上限與資源、值之往返、Breaking changes、Upgrade Notes〈1.x → 2 對照表〉)、JSDoc、`srv.mjs`/`scla.mjs`/`web.html` | 完成 | — | — |
 
-- 協定、切片方式、對外介面皆不變;行為變更(違規封包關閉連線、`open`時機等)已記於`README.md`之Breaking changes.
+測試:`test/` 18 個測試檔(`test/tools/` 為輔助),`npm test`(平行)396 passing、0 failing(2026-12-16;核心 `w-convercr` 1.0.2).
 
-## 已知缺口與待辦(範圍外,未處理)
+## 驗證紀錄(2026-12-15)
 
-- 伺服端`execute`輸出無法序列化時,協定無欄位可通知用戶端,該筆`execute`之promise不落定(伺服端有`error`事件).
-- 無逾時清除不完整訊息(TTL)與連線數上限.
-- `port: 0`仍被改為8080;切片以UTF-16單位(可能切開代理對);用戶端`error()`內用外層`wsc`,重連後可能關到新連線;用戶端與伺服端皆無停止函數(測試以子行程控制).
-- `maxMessageBytes`預設值(100 MiB)不可在測試中以實際資料驗證(避免大量記憶體),僅以文件與小上限案例核對.
-- 合併器累計長度以字串長度計(非位元組),各連線之預算相加無總量上限(連線數上限屬範圍外).
+- 外審(`sol`,`gpt-6.2-sol` high,唯讀,中性化之審查副本):提出 22 條,屬實並已處置者見下列;不採納者(監聽者於 `error` 內 `close()` 之終態、ws 層超長框 1009 不進核心、1.x 伺服端 `token`)與須他套件配合者(核心之 `getAuthorization` 失敗通知先後、版號)列於回饋與交付報告〈需裁示〉.
+  - 已修(`src/`):`terminate` 之重連與終止延至微任務(核心先完成本次斷線)、`reconnect-schedule` 之計時器先於觀察事件登記、用戶端心跳自建立計時器起算、hello 之 `heartbeatMs` 無效計一次違規、4001 且不會重連者依補正 7 終止、`stop()` 排乾含後到之連線、`decodeFrame` 拒收空碼或非 ASCII 之拒收 ack、`encodeAck` 非 ASCII 改固定詞彙、`encodeControl` 驗形狀、用戶端 `url` 含 `#` 取預設.
+  - 已補測試/文件/示範:見 `test/api-connection`(ack 逾時兩案、4001 不重連、`close()` 於觀察回調內、心跳 8 案)、`test/api-lifecycle`(同一 Promise、排乾含後到者、升級進行中 `close()`)、`unit-frame`、`unit-opt`;README、JSDoc、`scla.mjs`、`web.html`.
+- 一次性互通實測(`w-converws@1.0.117` ↔ 本版,迴環):兩端不崩潰、錯誤明確、退避生效;見交付報告.
+- `dist/` 兩個 UMD 以 CJS 載入、Node 端與假瀏覽器分支(原生 `WebSocket`)各完成往返;`srv.mjs`＋`scla.mjs` 實跑;`web.html` 內嵌腳本以 Node 模擬驗(未開真瀏覽器).
+- 機械變異(`mutcheck`,2026-12-16,改動行 1675 個取樣 36):首輪殺 20、存活 16;補 8 案、改寫 1 案(`unit-opt` 警告逐字〔改寫〕、`unit-frame` ASCII 界線、`api-diag` 終止之診斷輸出兩案、`api-connection` 送出失敗、核心主動關閉之記帳、第 3 次違規三案、`api-lifecycle` `stop()` 等監聽與等關閉兩案)後重跑 10 項皆殺;其餘 6 項(`isWsUrl` 之 `#` 界線、`sendFrame` 之守門 `throw`、`onMessage` 外層 `catch`、`onHello` 之旗標組合、`hbOk` 之 `>= 1000`、`decodeFrame` 之 `n < 6`)為等價,證據(對拍、哨兵)見交付報告 §7.
 
-## 最近一次驗證
+## 驗證紀錄(2026-12-16,外審後修正)
 
-- `npm test`: 259案全過(連續3次);eslint於變更檔0錯誤;新舊版(1.0.116)互通表四組合皆過(execute、並行20筆、3片以上大訊息兩方向、用戶端broadcast與deliver、伺服端broadcast、錯誤事件);機械變異140案(抽樣自454)與自訂變異70案,存活者皆已補案後被殺或附證據判等價(1440000步差分對拍與推導).
+- 外審所列 8 條逐條讀碼確認:6 條屬實而修(伺服端連線關閉監聽先掛、`stop()` 分步捕捉、`http` 請求捕捉、核心呼叫之總捕捉、伺服端接 ws `ping`、README 四處文件),`heartbeatMs` 缺省以程式為準改文件,同時連線數上限不改程式(見〈已知限制〉).
+- 機械變異(`mutcheck`,本輪改動行 167 個):首輪伺服端 101 個殺 58、存活 18、逾時 25,用戶端 66 個殺 57、存活 9;補案後伺服端殺 96、用戶端殺 59,其餘 12 個皆等價(探測、哨兵證據見交付報告).
+
+## 對外介面(協定 2,與 `w-conversi` 同名同義者逐一相同)
+
+- `WConverwsServer(opt)`:`port`(預設 8080,0 為系統配發,實際埠經 `funLog('listening', { port, host })`)、`host`(預設 `'127.0.0.1'`)、`heartbeatMs`、`verifyConn`、`chunkBytes`、`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`maxPendingBytesTotal`、`maxInflightPerConn`、`window`、`ackTimeoutMs`、`partialTtlMs`、`onTrace`、`funLog`、`logDetail`、`debug`;成員 `ready`、`stop()`、`pushAll()`、`pushTo()`;事件 `execute`、`clientPush`、`connChange`、`error`.
+- `WConverwsClient(opt)`:`url`(預設 `ws://localhost:8080`)、`getToken`、`tokenType`、`reconnection`、`reconnectionAttempts`、`reconnectionDelay`、`reconnectionDelayMax`、`randomizationFactor`、`chunkBytes`、`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`window`、`ackTimeoutMs`、`partialTtlMs`、`timeout`、`onTrace`、`funLog`、`logDetail`、`debug`;成員 `execute()`、`push()`、`close()`;事件 `connOpen`、`connClose`、`connReconnect`、`serverPush`、`error`.
+- 核心:`w-convercr/src/WConvercr.mjs`(本套件不提供轉出).
+
+## 已知限制與待辦
+
+- 與 1.x 不互通(1.x 用戶端連本版伺服器:文字框計違規,3 次後以 4003 關閉;1.x 用戶端不認關閉碼,以其固定 1 秒間隔重連,其 `execute` 不落定;本版用戶端連 1.x 伺服器:1.x 伺服器回 `'invalid packet'` 並關閉,本版用戶端 `connClose('disconnected')` 後依退避重連,`execute` 逾時 reject).
+- 伺服器停止(4001)而用戶端不會再重連(`reconnection:false`、次數耗盡)時,依補正 7 之字面為終止:核心之 `error('disconnected by server')` 之後轉接層再發一次 `error('disconnected')` 並永久關閉(主控裁定維持).
+- 用戶端 `wo.close()` 用 `cs.close()`(`'closed'`、關閉碼 1000),與 `w-conversi` 之 `shutdown('disconnected')` 不同(傳輸專屬之關閉碼語意,主控裁定維持).
+- ws 層框錯誤(`WS_ERR_*`)兩端不對稱:伺服端發一次 `error('protocol error')`,用戶端依退避重連而不發 `error`(主控裁定維持;README〈重連與關閉碼〉已寫明).
+- 關閉碼 4000(表外原因)於現行核心不可由線上觀察,以單元測試釘住.
+- 伺服器 `stop()` 時尚在握手(排隊)之用戶端不知停止,持續重試至自身逾時.
+- 單一片 ack 逾時時核心以 `terminate` 中斷整條連線(同連線其他在途呼叫 `'disconnected'`,用戶端重連).
+- 伺服器 `maxInflightPerConn` 之請求名額計至回覆獲對端 ack 才釋放.
+- 伺服端同時連線數沒有上限(README〈限制〉已寫明;主控另案於核心統一處理,三個轉接層皆同).
+- 瀏覽器端無法於接收時限制單框大小(原生 `WebSocket` 先緩衝整框).
+- 瀏覽器分支未以真瀏覽器驗(以 Node 內建 `WebSocket` 模擬);不檢查升級請求之 `Origin`.
+- 無 `address()` 之公開方法(實際埠經 `funLog('listening', …)` 取得,與 `w-conversi` 同).
+- `docs/` 內為舊產物(隨發布流程重產,本輪未動).

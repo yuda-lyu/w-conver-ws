@@ -16,9 +16,11 @@ rollupFiles({
     fdTar,
     nameDistType: 'kebabCase',
     globals: {
+        'http': 'http',
         'ws': 'ws',
     },
     external: [
+        'http',
         'ws',
     ],
 })

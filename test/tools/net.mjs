@@ -1,14 +1,13 @@
 import net from 'net'
 import crypto from 'crypto'
-import WebSocket from 'ws'
 
 
-//getFreePort, 以作業系統配發空埠後關閉再傳入(本套件port:0會被當成8080)
+//getFreePort, 以作業系統配發空埠後關閉再傳入(供需要已知埠者, 如同一埠重啟伺服器)
 export function getFreePort() {
     return new Promise((resolve, reject) => {
         let s = net.createServer()
         s.on('error', reject)
-        s.listen(0, function () {
+        s.listen(0, '127.0.0.1', function () {
             let p = s.address().port
             s.close(function () {
                 resolve(p)
@@ -23,7 +22,7 @@ export function holdPort(port) {
     return new Promise((resolve, reject) => {
         let s = net.createServer()
         s.on('error', reject)
-        s.listen(port, function () {
+        s.listen(port, '127.0.0.1', function () {
             resolve(s)
         })
     })
@@ -69,7 +68,7 @@ export function frame(payload, opts = {}) {
 
 
 //rawClient, 以原始TCP完成WebSocket握手, 可自行送出任意(含不合規)之框; 回傳 { sock, send, sendText, waitClose, destroy }
-export function rawClient(port) {
+export function rawClient(port, path = '/') {
     return new Promise((resolve, reject) => {
         let sock = net.connect(port, '127.0.0.1')
         let recv = Buffer.alloc(0)
@@ -143,14 +142,36 @@ export function rawClient(port) {
             destroy: () => sock.destroy(),
         }
         let key = crypto.randomBytes(16).toString('base64')
-        sock.write(`GET /?token=t HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`)
+        sock.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`)
+    })
+}
+
+
+//rawGet, 以原始TCP送一個一般http請求(不升級), 回傳回應之首行與標頭文字
+export function rawGet(port, path = '/') {
+    return new Promise((resolve, reject) => {
+        let sock = net.connect(port, '127.0.0.1')
+        let buf = ''
+        let t = setTimeout(() => {
+            sock.destroy()
+            reject(new Error('rawGet timeout'))
+        }, 10000)
+        sock.on('data', (d) => {
+            buf += d.toString('latin1')
+        })
+        sock.on('error', () => {})
+        sock.on('close', () => {
+            clearTimeout(t)
+            resolve(buf)
+        })
+        sock.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`)
     })
 }
 
 
 //rawServer, 以原始TCP扮演WebSocket伺服器(完成握手後交給onConn自行送出任意之框, 含不合規者)
-//  回傳 { port, conns, close() }, conns為已接受之連線(依序), 每個連線為 { sock, sendText, send, destroy, onText(fn) }
-export function rawServer(port, onConn) {
+//  回傳 { port, conns, close() }, conns為已接受之連線(依序), 每個連線為 { sock, sendText, send, destroy }
+export function rawServer(onConn) {
     return new Promise((resolve, reject) => {
         let conns = []
         let sockets = new Set()
@@ -189,9 +210,9 @@ export function rawServer(port, onConn) {
             })
         })
         server.on('error', reject)
-        server.listen(port, function () {
+        server.listen(0, '127.0.0.1', function () {
             resolve({
-                port,
+                port: server.address().port,
                 conns,
                 close: () => new Promise((resolve) => {
                     for (let s of sockets) {
@@ -200,92 +221,6 @@ export function rawServer(port, onConn) {
                     server.close(() => resolve())
                 }),
             })
-        })
-    })
-}
-
-
-//wsConnect, 以ws套件連線(合法流量), 回傳 { ws, execute(func, input), waitClose() }
-//  回覆以獨立之簡易合併解析(不使用被測之合併函數)
-export function wsConnect(port) {
-    return new Promise((resolve, reject) => {
-        let ws = new WebSocket(`ws://127.0.0.1:${port}/?token=t`)
-        let pend = new Map()
-        let msgs = []
-        let waiters = []
-        let codes = []
-        ws.on('message', function (d) {
-            let s = d.toString()
-            let ss = s.split('|')
-            let pkid = ss[0]
-            let pki = Number(ss[1])
-            let pkn = Number(ss[2])
-            let str = ss.slice(3).join('|')
-            let arr = pend.get(pkid) || []
-            arr[pki] = str
-            pend.set(pkid, arr)
-            if (pki === pkn - 1) {
-                pend.delete(pkid)
-                let o = JSON.parse(arr.join(''))
-                msgs.push(o)
-                waiters.forEach((w) => w())
-            }
-        })
-        ws.on('close', function (code) {
-            codes.push(code)
-            waiters.forEach((w) => w())
-        })
-        ws.on('error', reject)
-        let api = {
-            ws,
-            msgs,
-            codes,
-            //sendObj, 以單片送出物件
-            sendObj: (o) => ws.send(`${crypto.randomBytes(6).toString('hex')}|0|1|${JSON.stringify(o)}`),
-            //waitMsg, 等到符合條件之訊息
-            waitMsg: (pred, ms = 10000) => new Promise((resolve, reject) => {
-                let t = setTimeout(() => reject(new Error('waitMsg timeout')), ms)
-                let chk = () => {
-                    let m = msgs.find(pred)
-                    if (m) {
-                        clearTimeout(t)
-                        resolve(m)
-                        return true
-                    }
-                    return false
-                }
-                if (!chk()) {
-                    waiters.push(chk)
-                }
-            }),
-            //execute, 以單片送出execute並等回覆
-            execute: async (func, input) => {
-                let _id = crypto.randomBytes(6).toString('hex')
-                api.sendObj({ _mode: 'execute', _id, func, input })
-                let m = await api.waitMsg((x) => x._id === _id)
-                return m.output
-            },
-            //waitClose, 等到連線關閉並回傳關閉碼
-            waitClose: (ms = 10000) => new Promise((resolve, reject) => {
-                if (codes.length > 0) {
-                    resolve(codes[0])
-                    return
-                }
-                let t = setTimeout(() => reject(new Error('waitClose timeout')), ms)
-                ws.once('close', (code) => {
-                    clearTimeout(t)
-                    resolve(code)
-                })
-            }),
-            close: () => {
-                try {
-                    ws.terminate()
-                }
-                catch (err) {}
-            },
-        }
-        ws.on('open', function () {
-            resolve(api)
         })
     })
 }
