@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConverwsClient.html">WConverwsClient</a><ul class='methods'><li data-type='method'><a href="WConverwsClient.html#.broadcast">broadcast</a></li><li data-type='method'><a href="WConverwsClient.html#.deliver">deliver</a></li><li data-type='method'><a href="WConverwsClient.html#.execute">execute</a></li><li data-type='method'><a href="WConverwsClient.html#.onBroadcast">onBroadcast</a></li><li data-type='method'><a href="WConverwsClient.html#.onClose">onClose</a></li><li data-type='method'><a href="WConverwsClient.html#.onDeliver">onDeliver</a></li><li data-type='method'><a href="WConverwsClient.html#.onError">onError</a></li><li data-type='method'><a href="WConverwsClient.html#.onOpen">onOpen</a></li><li data-type='method'><a href="WConverwsClient.html#.onOpenOnce">onOpenOnce</a></li><li data-type='method'><a href="WConverwsClient.html#.onReconn">onReconn</a></li></ul></li><li><a href="WConverwsServer.html">WConverwsServer</a><ul class='methods'><li data-type='method'><a href="WConverwsServer.html#.broadcast">broadcast</a></li><li data-type='method'><a href="WConverwsServer.html#.onBroadcast">onBroadcast</a></li><li data-type='method'><a href="WConverwsServer.html#.onClientChange">onClientChange</a></li><li data-type='method'><a href="WConverwsServer.html#.onDeliver">onDeliver</a></li><li data-type='method'><a href="WConverwsServer.html#.onError">onError</a></li><li data-type='method'><a href="WConverwsServer.html#.onExecute">onExecute</a></li><li data-type='method'><a href="WConverwsServer.html#.onOpen">onOpen</a></li></ul></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConverwsClient.html">WConverwsClient</a><ul class='methods'><li data-type='method'><a href="WConverwsClient.html#.close">close</a></li><li data-type='method'><a href="WConverwsClient.html#.execute">execute</a></li><li data-type='method'><a href="WConverwsClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConverwsClient.html#.push">push</a></li></ul></li><li><a href="WConverwsServer.html">WConverwsServer</a><ul class='methods'><li data-type='method'><a href="WConverwsServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConverwsServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConverwsServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConverwsServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#decodeFrame">decodeFrame</a></li><li><a href="global.html#encodeAck">encodeAck</a></li><li><a href="global.html#encodeChunk">encodeChunk</a></li><li><a href="global.html#encodeControl">encodeControl</a></li><li><a href="global.html#toU8">toU8</a></li></ul>
     
 </nav>
 
@@ -64,7 +64,7 @@
 
     
 
-    <h4 class="name" id="WConverwsClient"><span class="type-signature"></span>new WConverwsClient<span class="signature">(opt)</span><span class="type-signature"> &rarr; {Object}</span></h4>
+    <h4 class="name" id="WConverwsClient"><span class="type-signature"></span>new WConverwsClient<span class="signature">(opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Object}</span></h4>
 
     
 
@@ -74,18 +74,22 @@
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>建立WebSocket使用者(Node.js與Browser)端物件</p>
-<p>收到違規封包(標頭格式不符、缺片、重複、亂序、超過上限、合併後無法解析為物件)時，發出error事件{ msg: 'invalid packet' }(不附收到之內容)，
-其後關閉連線並依原有機制重連，每次連線各自一份封包合併暫存；
-監聽者拋錯不使行程結束，改以error事件{ msg: 'listener error', err }發出。
-execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、false、''、null時原樣resolve，結果為undefined時resolve為undefined；
-資料無法序列化(如含BigInt、循環參照)而無法送出時，execute之Promise會reject 'can not send message'。</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>建立WebSocket使用者(Node.js與Browser)端物件(協定版本2; 與1.x不互通)</p>
+<p>身分: 每次(重)連線之握手前呼叫opt.getToken, 以<code>${tokenType} ${token}</code>為authorization於握手之hello訊框送出(不放網址); 由伺服器之verifyConn判定(見WConverwsServer).
+身分驗證責任: 本套件不驗證token, 只於各關卡呼叫使用方注入之函數; 驗證由伺服器端使用方完整負責(見WConverwsServer).
+握手被伺服器拒絕(permission denied)後本物件永久關閉且不再自動重試, 換權杖後須另建用戶端.</p>
+<p>Node.js與瀏覽器皆可用(Node.js請以src版引用: import WConverwsClient from 'w-converws/src/WConverwsClient.mjs'; dist之w-converws-client.umd.js為瀏覽器版).
+協定與會期(分片與組裝、握手、呼叫、取消、逾時、資源上限、監聽者隔離、診斷遮罩)由w-convercr提供, 本類別只管理傳輸(WebSocket、握手期限、重連與退避、心跳、關閉碼).</p>
+<p>斷線: 傳輸中斷時已送出任一片之execute、push reject'disconnected'(不於重連後補送), 尚在等候握手(伺服器hello)之呼叫跨重連保留至其自身逾時、signal或永久關閉.
+伺服器停止(關閉碼4001)時在途呼叫reject'disconnected by server'並發error('disconnected by server')，其後依退避重連(伺服器重啟後自動恢復)；握手被拒(4002)、協定錯誤(4003)、版本不合(4004)為永久關閉.
+重連: 傳輸中斷(含握手逾時、心跳逾時)後依退避重連，延遲為min(reconnectionDelayMax, reconnectionDelay × 2^n)加上±randomizationFactor之隨機偏移(n為連續失敗次數，握手通過後歸零)、結果夾在0～reconnectionDelayMax；
+reconnection為false或重連次數用盡者，於傳輸中斷時即為終止(不論該次中斷之原因，含伺服器停止之4001): 發一次error('disconnected')，其後之呼叫reject'disconnected'(該次在途呼叫仍依其中斷原因落定，如4001者reject'disconnected by server').</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line86">line 86</a>
+        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line175">line 175</a>
     </li></ul></dd>
     
 
@@ -132,7 +136,30 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 
     <h5 class="h5-examples">Example</h5>
     
-    <pre class="prettyprint"><code>import WConverwsClient from 'w-converws/dist/w-converws-client.umd.js'let opt = {    url: 'ws://localhost:8080',    token: '*',}//newlet wo = new WConverwsClient(opt)wo.on('open', function() {    console.log('client nodejs: open')})wo.on('openOnce', function() {    console.log('client nodejs: openOnce')    //execute    wo.execute('add', { p1: 1, p2: 2 },        function (prog) {            console.log('client nodejs: execute prog=', prog)        })        .then(function(r) {            console.log('client nodejs: execute: add=', r)        })    //broadcast    wo.broadcast('client nodejs broadcast hi', function (prog) {        console.log('client nodejs: broadcast prog=', prog)    })    //deliver    wo.deliver('client deliver hi', function (prog) {        console.log('client nodejs: deliver prog=', prog)    })})wo.on('close', function() {    console.log('client nodejs: close')})wo.on('error', function(err) {    console.log('client nodejs: error=', err)})wo.on('reconn', function() {    console.log('client nodejs: reconn')})wo.on('broadcast', function(data) {    console.log('client nodejs: broadcast=', data)})// wo.on('deliver', function(data) { //伺服器目前無法針對client直接deliver//     console.log('client nodejs: deliver=', data)// })</code></pre>
+    <pre class="prettyprint"><code>import WConverwsClient from 'w-converws/src/WConverwsClient.mjs'
+
+let wo = new WConverwsClient({
+    url: 'ws://localhost:8080',
+    getToken: () => 'my-token',
+})
+
+wo.on('connOpen', function() {
+    wo.execute('add', { p1: 1, p2: 2 }, function({ prog, p, m }) {
+        console.log('progress', m, prog)
+    })
+        .then((r) => {
+            console.log('add', r) //3
+        })
+        .catch((err) => {
+            console.log('failed', err) //固定詞彙, 或伺服器pm.reject之值
+        })
+})
+wo.on('serverPush', function(data, ctx) {
+    console.log('serverPush', ctx.mode, data)
+})
+wo.on('error', function(msg) {
+    console.log('error', msg)
+})</code></pre>
 
 
 
@@ -150,7 +177,11 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
         <th>Type</th>
 
         
+        <th>Attributes</th>
+        
 
+        
+        <th>Default</th>
         
 
         <th class="last">Description</th>
@@ -176,10 +207,26 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
             </td>
 
             
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
 
+                
+
+                
+                </td>
             
 
-            <td class="description last"><p>輸入設定參數物件</p>
+            
+                <td class="default">
+                
+                    <code>{}</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入設定物件，預設{}</p>
                 <h6>Properties</h6>
                 
 
@@ -242,14 +289,54 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
                 </td>
             
 
-            <td class="description last"><p>輸入WebSocket伺服器ws網址，預設為'ws://localhost:8080'</p></td>
+            <td class="description last"><p>輸入伺服器網址(ws:或wss:之絕對網址，不得含片段'#'；原樣交給傳輸，路徑與查詢不改寫、不附權杖)</p></td>
         </tr>
 
     
 
         <tr>
             
-                <td class="name"><code>token</code></td>
+                <td class="name"><code>getToken</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>()=>''</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入取得token之函數(sync或async)，拋錯或reject時發error('getToken failed')並永久關閉(在途、排隊與其後之呼叫reject'getToken failed')</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>tokenType</code></td>
             
 
             <td class="type">
@@ -277,19 +364,59 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
             
                 <td class="default">
                 
-                    <code>'*'</code>
+                    <code>'Bearer'</code>
                 
                 </td>
             
 
-            <td class="description last"><p>輸入使用者認證用token，預設為'*'</p></td>
+            <td class="description last"><p>輸入token類型字串，空字串或只含空白者視為未給</p></td>
         </tr>
 
     
 
         <tr>
             
-                <td class="name"><code>strSplitLength</code></td>
+                <td class="name"><code>reconnection</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>true</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入是否自動重連</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>reconnectionAttempts</code></td>
             
 
             <td class="type">
@@ -317,12 +444,172 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
             
                 <td class="default">
                 
-                    <code>1000000</code>
+                    <code>Infinity</code>
                 
                 </td>
             
 
-            <td class="description last"><p>輸入傳輸封包長度整數，預設為1000000，非正整數時每次傳送皆發出error事件並改用1000000</p></td>
+            <td class="description last"><p>輸入連續重連之次數上限(握手通過後歸零)，用盡即永久關閉</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>reconnectionDelay</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>1000</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入首次重連延遲毫秒數(≥100)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>reconnectionDelayMax</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>5000</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入重連延遲上限毫秒數(≥reconnectionDelay)，預設max(5000, reconnectionDelay)(reconnectionDelay大於5000時取reconnectionDelay)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>randomizationFactor</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Number</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>0.5</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入重連延遲之隨機偏移比例(0～1)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>chunkBytes</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>524288</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入每片位元組數(16384～1048576)，與伺服器取較小者；同時決定單一ws訊框之上限(chunkBytes + 128，僅Node.js端可設)</p></td>
         </tr>
 
     
@@ -362,14 +649,14 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
                 </td>
             
 
-            <td class="description last"><p>輸入單一連線接收中之訊息累計長度上限整數，預設為104857600(100 MiB)，無效值改用預設</p></td>
+            <td class="description last"><p>輸入接收之單一訊息位元組上限(≥chunkBytes)，預設max(104857600, chunkBytes)</p></td>
         </tr>
 
     
 
         <tr>
             
-                <td class="name"><code>maxPending</code></td>
+                <td class="name"><code>maxPendingPerConn</code></td>
             
 
             <td class="type">
@@ -402,7 +689,321 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
                 </td>
             
 
-            <td class="description last"><p>輸入單一連線接收中之訊息數上限整數，範圍1至256，預設為16，無效值改用預設</p></td>
+            <td class="description last"><p>輸入接收中訊息數上限</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>maxPendingBytesPerConn</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入接收中位元組上限(≥maxMessageBytes)，預設maxMessageBytes</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>window</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>4</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入送出時同時未ack之片數上限(1～16)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>ackTimeoutMs</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>30000</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入每片ack逾時毫秒數(≥1000)，同時為握手期限：自建立WebSocket起此時間內未完成握手(含升級與伺服器之hello)即中斷該連線並依退避重連</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>partialTtlMs</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>60000</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入未組完訊息之存活毫秒數(≥1000)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>timeout</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>300000</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入execute與push之閒置逾時毫秒數(收到ack或回覆片段即重新計時)，0為不限</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>onTrace</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入觀察回調(e)=&gt;{}，e為凍結之{ type, ... }(wsemi getTrace之形狀)，type為核心之'send-chunk'、'ack'、'ack-timeout'、'execute-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'hello-timeout'，及本層之'connect-timeout'、'heartbeat-timeout'、'reconnect-schedule'、'ws-error'，不含資料值</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>funLog</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入診斷輸出函數(label, safe, detail)=&gt;{}(wsemi getDiag)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>logDetail</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入console是否輸出遮罩後之細節</p></td>
         </tr>
 
     
@@ -442,47 +1043,7 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
                 </td>
             
 
-            <td class="description last"><p>輸入是否於選項值無效而改用預設時輸出提示，須為true才生效，預設false</p></td>
-        </tr>
-
-    
-
-        <tr>
-            
-                <td class="name"><code>funLog</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">function</span>
-
-
-
-            
-            </td>
-
-            
-                <td class="attributes">
-                
-                    &lt;optional><br>
-                
-
-                
-
-                
-                </td>
-            
-
-            
-                <td class="default">
-                
-                    <code>null</code>
-                
-                </td>
-            
-
-            <td class="description last"><p>輸入提示輸出函數，格式為(msg, { fn, reason, key })=&gt;{}，未給則用console.warn，預設null</p></td>
+            <td class="description last"><p>輸入opt無效時是否警告(不含值)</p></td>
         </tr>
 
     
@@ -515,7 +1076,7 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 
         
 <div class="param-desc">
-    <p>回傳通訊物件，可監聽事件open、openOnce、close、error、reconn、broadcast、deliver，可使用函數execute、broadcast、deliver</p>
+    <p>回傳通訊物件wo(evem)，具execute()、push()、close()，事件connOpen(握手完成、可呼叫時)、connClose、connReconnect、serverPush、error</p>
 </div>
 
 
@@ -563,7 +1124,7 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 
     
 
-    <h4 class="name" id=".broadcast"><span class="type-signature type-signature-static">(static) </span>broadcast<span class="signature">(data)</span><span class="type-signature"></span></h4>
+    <h4 class="name" id=".close"><span class="type-signature type-signature-static">(static) </span>close<span class="signature">()</span><span class="type-signature"> &rarr; {Promise}</span></h4>
 
     
 
@@ -573,13 +1134,14 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>WebSocket通訊物件對伺服器端廣播函數，表示傳送資料給伺服器，還需轉送其他客戶端</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>關閉(恆resolve): 停止重連、以關閉碼1000關閉連線、在途與排隊之呼叫以closed reject、清除計時器；其後之呼叫reject'closed'
+先前已因他因永久關閉者(如握手被拒、協定錯誤)，終態維持其首個原因</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line481">line 481</a>
+        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line672">line 672</a>
     </li></ul></dd>
     
 
@@ -624,77 +1186,45 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 
 
 
-    <h5 class="h5-examples">Example</h5>
-    
-    <pre class="prettyprint"><code>let data = {...}wo.broadcast(data)</code></pre>
 
 
 
 
-    <h5 class="h5-parameters">Parameters:</h5>
-    
 
-<table class="params">
-    <thead>
-    <tr>
-        
-        <th>Name</th>
-        
 
-        <th>Type</th>
 
-        
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
 
         
-
-        <th class="last">Description</th>
-    </tr>
-    </thead>
-
-    <tbody>
-    
-
-        <tr>
-            
-                <td class="name"><code>data</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">*</span>
+<div class="param-desc">
+    <p>回傳Promise</p>
+</div>
 
 
 
-            
-            </td>
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Promise</span>
 
-            
 
-            
 
-            <td class="description last"><p>輸入廣播函數之輸入資訊</p></td>
-        </tr>
+    </dd>
+</dl>
 
     
-    </tbody>
-</table>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
@@ -703,7 +1233,7 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 
     
 
-    <h4 class="name" id=".deliver"><span class="type-signature type-signature-static">(static) </span>deliver<span class="signature">(data)</span><span class="type-signature"></span></h4>
+    <h4 class="name" id=".execute"><span class="type-signature type-signature-static">(static) </span>execute<span class="signature">(func, input<span class="signature-attributes">opt</span>, cbProgress<span class="signature-attributes">opt</span>, ropt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
 
     
 
@@ -713,13 +1243,13 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>WebSocket通訊物件對伺服器端交付函數，表示僅傳送資料給伺服器</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>對伺服器執行函數</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line496">line 496</a>
+        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line640">line 640</a>
     </li></ul></dd>
     
 
@@ -762,151 +1292,6 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 
 
 
-
-
-    <h5 class="h5-examples">Example</h5>
-    
-    <pre class="prettyprint"><code>let data = {...}wo.deliver(data)</code></pre>
-
-
-
-
-    <h5 class="h5-parameters">Parameters:</h5>
-    
-
-<table class="params">
-    <thead>
-    <tr>
-        
-        <th>Name</th>
-        
-
-        <th>Type</th>
-
-        
-
-        
-
-        <th class="last">Description</th>
-    </tr>
-    </thead>
-
-    <tbody>
-    
-
-        <tr>
-            
-                <td class="name"><code>data</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">*</span>
-
-
-
-            
-            </td>
-
-            
-
-            
-
-            <td class="description last"><p>輸入廣播函數之輸入資訊</p></td>
-        </tr>
-
-    
-    </tbody>
-</table>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        
-            
-
-    
-
-    <h4 class="name" id=".execute"><span class="type-signature type-signature-static">(static) </span>execute<span class="signature">(func, input<span class="signature-attributes">opt</span>)</span><span class="type-signature"></span></h4>
-
-    
-
-
-
-
-<dl class="details">
-    
-    <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>WebSocket通訊物件對伺服器端執行函數，表示傳送資料給伺服器，並請伺服器執行函數</p></li></ul></dd>
-    
-
-    
-    <dt class="tag-source">Source:</dt>
-    <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line454">line 454</a>
-    </li></ul></dd>
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-</dl>
-
-
-
-
-
-
-
-
-
-
-
-    <h5 class="h5-examples">Example</h5>
-    
-    <pre class="prettyprint"><code>let func = 'NameOfFunction'let input = {...}wo.execute(func, input)</code></pre>
 
 
 
@@ -927,8 +1312,6 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
         <th>Attributes</th>
         
 
-        
-        <th>Default</th>
         
 
         <th class="last">Description</th>
@@ -964,12 +1347,8 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
             
 
             
-                <td class="default">
-                
-                </td>
-            
 
-            <td class="description last"><p>輸入執行函數之名稱字串</p></td>
+            <td class="description last"><p>輸入函數名稱(非空字串)</p></td>
         </tr>
 
     
@@ -1002,14 +1381,138 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
             
 
             
-                <td class="default">
+
+            <td class="description last"><p>輸入資料(須可序列化; 值之往返語意見README〈值之往返〉)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>cbProgress</code></td>
+            
+
+            <td class="type">
+            
                 
-                    <code>null</code>
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
                 
                 </td>
             
 
-            <td class="description last"><p>輸入執行函數之輸入資訊</p></td>
+            
+
+            <td class="description last"><p>輸入進度回調({ prog, p, m })，prog為0～100整數、p為已確認之位元組數、m為'upload'或'download'</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>ropt</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>輸入設定物件</p>
+                <h6>Properties</h6>
+                
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>signal</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">AbortSignal</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>輸入中止訊號</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+            </td>
         </tr>
 
     
@@ -1031,6 +1534,29 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 
 
 
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳Promise，resolve伺服器pm.resolve之值(含0、false、''、null；undefined之往返為undefined、NaN為null)；reject固定詞彙、伺服器pm.reject之值(經遮罩，Error為字串)或signal.reason</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Promise</span>
+
+
+
+    </dd>
+</dl>
+
+    
 
 
 
@@ -1039,7 +1565,7 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 
     
 
-    <h4 class="name" id=".onBroadcast"><span class="type-signature type-signature-static">(static) </span>onBroadcast<span class="signature">(data)</span><span class="type-signature"></span></h4>
+    <h4 class="name" id=".parseOpt"><span class="type-signature type-signature-static">(static) </span>parseOpt<span class="signature">(opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Object}</span></h4>
 
     
 
@@ -1049,13 +1575,15 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>WebSocket監聽伺服器端廣播事件</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>解析客戶端之opt(供WConverwsClient與測試使用; 不改寫opt)</p>
+<p>同一個讀取器先交w-convercr之readSessionOpt(會期共用鍵), 再讀傳輸專屬之鍵(url、reconnection、reconnectionAttempts、reconnectionDelay、reconnectionDelayMax、randomizationFactor), 每鍵只讀一次.
+同步throw只限: 已移除之鍵(strSplitLength、token、maxPending、maxPayload)給了值. 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值).</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line438">line 438</a>
+        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line75">line 75</a>
     </li></ul></dd>
     
 
@@ -1100,9 +1628,174 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 
 
 
-    <h5 class="h5-examples">Example</h5>
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
     
-    <pre class="prettyprint"><code>wo.on('broadcast', function(data) {    ...})</code></pre>
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>opt</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>輸入設定物件</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳解析結果</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Object</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
+    <h4 class="name" id=".push"><span class="type-signature type-signature-static">(static) </span>push<span class="signature">(data, cbProgress<span class="signature-attributes">opt</span>, ropt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>送資料給伺服器(伺服器以clientPush事件接收, 不自動轉送給其他客戶端)</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line656">line 656</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
 
 
 
@@ -1119,6 +1812,8 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 
         <th>Type</th>
 
+        
+        <th>Attributes</th>
         
 
         
@@ -1146,199 +1841,88 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
             </td>
 
             
+                <td class="attributes">
+                
+
+                
+
+                
+                </td>
+            
 
             
 
-            <td class="description last"><p>傳入廣播訊息</p></td>
+            <td class="description last"><p>輸入資料</p></td>
         </tr>
 
     
-    </tbody>
-</table>
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        
+        <tr>
+            
+                <td class="name"><code>cbProgress</code></td>
             
 
-    
-
-    <h4 class="name" id=".onClose"><span class="type-signature type-signature-static">(static) </span>onClose<span class="signature">()</span><span class="type-signature"></span></h4>
-
-    
-
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
 
 
 
-<dl class="details">
-    
-    <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>WebSocket監聽關閉事件</p></li></ul></dd>
-    
+            
+            </td>
 
-    
-    <dt class="tag-source">Source:</dt>
-    <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line213">line 213</a>
-    </li></ul></dd>
-    
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
 
-    
+                
 
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-</dl>
-
-
-
-
-
-
-
-
-
-
-
-    <h5 class="h5-examples">Example</h5>
-    
-    <pre class="prettyprint"><code>wo.on('close', function() {    ...})</code></pre>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        
+                
+                </td>
             
 
-    
+            
 
-    <h4 class="name" id=".onDeliver"><span class="type-signature type-signature-static">(static) </span>onDeliver<span class="signature">(data)</span><span class="type-signature"></span></h4>
-
-    
-
-
-
-
-<dl class="details">
-    
-    <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>WebSocket監聽伺服器端交付事件</p></li></ul></dd>
-    
-
-    
-    <dt class="tag-source">Source:</dt>
-    <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line451">line 451</a>
-    </li></ul></dd>
-    
+            <td class="description last"><p>輸入進度回調({ prog, p, m })</p></td>
+        </tr>
 
     
 
-    
+        <tr>
+            
+                <td class="name"><code>ropt</code></td>
+            
 
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-</dl>
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
 
 
 
+            
+            </td>
 
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
 
+                
 
+                
+                </td>
+            
 
+            
 
-
-
-
-    <h5 class="h5-examples">Example</h5>
-    
-    <pre class="prettyprint"><code>wo.on('deliver', function(data) {    ...})</code></pre>
-
-
-
-
-    <h5 class="h5-parameters">Parameters:</h5>
-    
+            <td class="description last"><p>輸入設定物件</p>
+                <h6>Properties</h6>
+                
 
 <table class="params">
     <thead>
@@ -1350,7 +1934,11 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
         <th>Type</th>
 
         
+        <th>Attributes</th>
+        
 
+        
+        <th>Default</th>
         
 
         <th class="last">Description</th>
@@ -1362,13 +1950,13 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 
         <tr>
             
-                <td class="name"><code>data</code></td>
+                <td class="name"><code>mode</code></td>
             
 
             <td class="type">
             
                 
-<span class="param-type">*</span>
+<span class="param-type">String</span>
 
 
 
@@ -1376,10 +1964,71 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
             </td>
 
             
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
 
+                
+
+                
+                </td>
             
 
-            <td class="description last"><p>傳入交付訊息</p></td>
+            
+                <td class="default">
+                
+                    <code>'deliver'</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入語意標記'broadcast'或'deliver'(其他值視為'deliver')</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>signal</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">AbortSignal</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入中止訊號</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+            </td>
         </tr>
 
     
@@ -1401,416 +2050,29 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 
 
 
-
-
+<h5 class="h5-returns">Returns:</h5>
 
         
-            
-
-    
-
-    <h4 class="name" id=".onError"><span class="type-signature type-signature-static">(static) </span>onError<span class="signature">(err)</span><span class="type-signature"></span></h4>
-
-    
+<div class="param-desc">
+    <p>回傳Promise，全部片段經伺服器確認即resolve；reject固定詞彙或signal.reason</p>
+</div>
 
 
 
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Promise</span>
 
-<dl class="details">
-    
-    <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>WebSocket錯誤事件</p></li></ul></dd>
-    
 
-    
-    <dt class="tag-source">Source:</dt>
-    <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line234">line 234</a>
-    </li></ul></dd>
-    
 
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
+    </dd>
 </dl>
 
-
-
-
-
-
-
-
-
-
-
-    <h5 class="h5-examples">Example</h5>
     
-    <pre class="prettyprint"><code>wo.on('error', function(err) {    ...})</code></pre>
-
-
-
-
-    <h5 class="h5-parameters">Parameters:</h5>
-    
-
-<table class="params">
-    <thead>
-    <tr>
-        
-        <th>Name</th>
-        
-
-        <th>Type</th>
-
-        
-
-        
-
-        <th class="last">Description</th>
-    </tr>
-    </thead>
-
-    <tbody>
-    
-
-        <tr>
-            
-                <td class="name"><code>err</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">*</span>
-
-
-
-            
-            </td>
-
-            
-
-            
-
-            <td class="description last"><p>接收錯誤訊息</p></td>
-        </tr>
-
-    
-    </tbody>
-</table>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        
-            
-
-    
-
-    <h4 class="name" id=".onOpen"><span class="type-signature type-signature-static">(static) </span>onOpen<span class="signature">()</span><span class="type-signature"></span></h4>
-
-    
-
-
-
-
-<dl class="details">
-    
-    <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>WebSocket監聽開啟事件</p></li></ul></dd>
-    
-
-    
-    <dt class="tag-source">Source:</dt>
-    <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line180">line 180</a>
-    </li></ul></dd>
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-</dl>
-
-
-
-
-
-
-
-
-
-
-
-    <h5 class="h5-examples">Example</h5>
-    
-    <pre class="prettyprint"><code>wo.on('open', function() {    ...})</code></pre>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        
-            
-
-    
-
-    <h4 class="name" id=".onOpenOnce"><span class="type-signature type-signature-static">(static) </span>onOpenOnce<span class="signature">()</span><span class="type-signature"></span></h4>
-
-    
-
-
-
-
-<dl class="details">
-    
-    <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>WebSocket監聽第一次開啟事件</p></li></ul></dd>
-    
-
-    
-    <dt class="tag-source">Source:</dt>
-    <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line195">line 195</a>
-    </li></ul></dd>
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-</dl>
-
-
-
-
-
-
-
-
-
-
-
-    <h5 class="h5-examples">Example</h5>
-    
-    <pre class="prettyprint"><code>wo.on('openOnce', function() {    ...})</code></pre>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        
-            
-
-    
-
-    <h4 class="name" id=".onReconn"><span class="type-signature type-signature-static">(static) </span>onReconn<span class="signature">()</span><span class="type-signature"></span></h4>
-
-    
-
-
-
-
-<dl class="details">
-    
-    <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>WebSocket監聽重連事件</p></li></ul></dd>
-    
-
-    
-    <dt class="tag-source">Source:</dt>
-    <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsClient.mjs.html">WConverwsClient.mjs</a>, <a href="WConverwsClient.mjs.html#line520">line 520</a>
-    </li></ul></dd>
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-</dl>
-
-
-
-
-
-
-
-
-
-
-
-    <h5 class="h5-examples">Example</h5>
-    
-    <pre class="prettyprint"><code>wo.on('reconn', function() {    ...})</code></pre>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
@@ -1834,7 +2096,7 @@ execute回傳之Promise以伺服器回覆之執行結果resolve，結果為0、f
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 08:47:19 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 16 2026 15:36:59 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

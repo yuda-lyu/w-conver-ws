@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConverwsClient.html">WConverwsClient</a><ul class='methods'><li data-type='method'><a href="WConverwsClient.html#.broadcast">broadcast</a></li><li data-type='method'><a href="WConverwsClient.html#.deliver">deliver</a></li><li data-type='method'><a href="WConverwsClient.html#.execute">execute</a></li><li data-type='method'><a href="WConverwsClient.html#.onBroadcast">onBroadcast</a></li><li data-type='method'><a href="WConverwsClient.html#.onClose">onClose</a></li><li data-type='method'><a href="WConverwsClient.html#.onDeliver">onDeliver</a></li><li data-type='method'><a href="WConverwsClient.html#.onError">onError</a></li><li data-type='method'><a href="WConverwsClient.html#.onOpen">onOpen</a></li><li data-type='method'><a href="WConverwsClient.html#.onOpenOnce">onOpenOnce</a></li><li data-type='method'><a href="WConverwsClient.html#.onReconn">onReconn</a></li></ul></li><li><a href="WConverwsServer.html">WConverwsServer</a><ul class='methods'><li data-type='method'><a href="WConverwsServer.html#.broadcast">broadcast</a></li><li data-type='method'><a href="WConverwsServer.html#.onBroadcast">onBroadcast</a></li><li data-type='method'><a href="WConverwsServer.html#.onClientChange">onClientChange</a></li><li data-type='method'><a href="WConverwsServer.html#.onDeliver">onDeliver</a></li><li data-type='method'><a href="WConverwsServer.html#.onError">onError</a></li><li data-type='method'><a href="WConverwsServer.html#.onExecute">onExecute</a></li><li data-type='method'><a href="WConverwsServer.html#.onOpen">onOpen</a></li></ul></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConverwsClient.html">WConverwsClient</a><ul class='methods'><li data-type='method'><a href="WConverwsClient.html#.close">close</a></li><li data-type='method'><a href="WConverwsClient.html#.execute">execute</a></li><li data-type='method'><a href="WConverwsClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConverwsClient.html#.push">push</a></li></ul></li><li><a href="WConverwsServer.html">WConverwsServer</a><ul class='methods'><li data-type='method'><a href="WConverwsServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConverwsServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConverwsServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConverwsServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#decodeFrame">decodeFrame</a></li><li><a href="global.html#encodeAck">encodeAck</a></li><li><a href="global.html#encodeChunk">encodeChunk</a></li><li><a href="global.html#encodeControl">encodeControl</a></li><li><a href="global.html#toU8">toU8</a></li></ul>
     
 </nav>
 
@@ -45,440 +45,719 @@
     
     <section>
         <article>
-            <pre class="prettyprint source linenums"><code>import WebSocket, { WebSocketServer } from 'ws'
-import get from 'lodash-es/get.js'
-// import genPm from 'wsemi/src/genPm.mjs'
-// import urlParse from 'wsemi/src/urlParse.mjs'
-import evem from 'wsemi/src/evem.mjs'
+            <pre class="prettyprint source linenums"><code>import http from 'http'
+import WebSocket, { WebSocketServer } from 'ws'
+import Evem from 'wsemi/src/evem.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
-import sendSplitData from './sendSplitData.mjs'
-import createMergeSplitData from './mergeSplitData.mjs'
-import genEeEmit from './genEeEmit.mjs'
+import getDiag from 'wsemi/src/getDiag.mjs'
+import getTrace from 'wsemi/src/getTrace.mjs'
+import genID from 'wsemi/src/genID.mjs'
+import { readSessionOpt, createServerSession } from 'w-convercr/src/WConvercr.mjs'
+import { MAX_FRAME_EXTRA, closeCodeOf, toU8, encodeChunk, encodeAck, encodeControl, decodeFrame } from './frame.mjs'
+
+
+//本檔為ws轉接層: 只負責傳輸(http伺服器與ws升級、線上格式之收送、心跳、關閉碼、停止時之拆除), 協定與會期(封套、分片、握手、請求與回覆、推送、取消、逾時、資源上限、
+//違規處置、監聽者隔離、診斷遮罩)一律由w-convercr之createServerSession負責; 規則帳本見sgud/rule/rulebook.md〈核心與傳輸之界線〉
+
+
+//TAG, 警告與診斷之前綴
+let TAG = 'w-converws server'
+
+
+//STOP_DRAIN_MS, stop時等各連線完成關閉交握之上限(逾時即強制中斷)
+let STOP_DRAIN_MS = 2000
+
+
+//CLOSE_GRACE_MS, 關閉連線時等對端回關閉框之上限(逾時即強制中斷, 不讓不回應之對端占用連線至ws之30秒逾時)
+let CLOSE_GRACE_MS = 5000
+
+
+//REMOVED, 1.x之鍵: 與核心之鍵重複而移除(給了值即同步拋錯, 同w-convercr對strSplitLength之寫法)
+let REMOVED = [
+    ['maxPending', 'maxPendingPerConn'],
+    ['maxPayload', 'chunkBytes'],
+]
+
+
+//refTimer, 計時器不阻止行程結束(Node)
+function unref(t) {
+    try {
+        if (t &amp;&amp; typeof t.unref === 'function') {
+            t.unref()
+        }
+    }
+    catch (err) {}
+    return t
+}
+
+
+//safeCode, 錯誤碼(如ws之WS_ERR_*、ECONNRESET)只取大寫英數底線之短字串, 其餘為'unknown'
+function safeCode(err) {
+    let c = err !== null &amp;&amp; typeof err === 'object' ? err.code : undefined
+    return typeof c === 'string' &amp;&amp; /^[A-Z0-9_]{1,40}$/.test(c) ? c : 'unknown'
+}
+
+
+//parseQuery, 升級請求之查詢字串 → 一般物件(解析失敗為空物件)
+function parseQuery(url) {
+    try {
+        return Object.fromEntries(new URL(url, 'http://localhost').searchParams)
+    }
+    catch (err) {
+        return {}
+    }
+}
+
+
+//onHttp, 非升級之http請求一律回426
+function onHttp(req, res) {
+    let body = http.STATUS_CODES[426]
+    res.writeHead(426, { 'Content-Length': Buffer.byteLength(body), 'Content-Type': 'text/plain' })
+    res.end(body)
+}
 
 
 /**
- * 建立WebSocket伺服器
+ * 解析伺服器之opt(供WConverwsServer與測試使用; 不改寫opt)
  *
- * 任一連線之WebSocket錯誤(如不合規之框)只關閉該連線並發出error事件，不影響其餘連線與行程；
- * 收到違規封包(標頭格式不符、缺片、重複、亂序、超過上限、合併後無法解析為物件)時，發出error事件{ msg: 'invalid packet' }(不附收到之內容)並以關閉碼1008關閉該連線；
- * 監聽者拋錯不使行程結束，改以error事件{ msg: 'listener error', err }發出。
+ * 同一個讀取器先交w-convercr之readSessionOpt(會期共用鍵), 再讀傳輸專屬之鍵(port、host、heartbeatMs), 每鍵只讀一次.
+ * 同步throw只限: 已移除之鍵(strSplitLength、maxPending、maxPayload)給了值.
+ * 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值); verifyConn給了而非函數者另列於errs(建構後以error事件通知).
+ *
+ * @memberof WConverwsServer
+ * @param {Object} [opt] 輸入設定物件
+ * @returns {Object} 回傳解析結果
+ */
+function parseOpt(opt) {
+    let rd = getOptReader(TAG, opt)
+
+    //會期共用鍵(含已移除之鍵strSplitLength與verifyConn)
+    let po = readSessionOpt(rd, 'server')
+
+    //1.x之鍵(已移除)
+    for (let [k, use] of REMOVED) {
+        let v = rd.read(k)
+        if (v !== undefined &amp;&amp; v !== null) {
+            throw new Error(`invalid opt.${k}: removed, use opt.${use}`)
+        }
+    }
+
+    //傳輸專屬鍵
+    let port = rd.int('port', 8080, { use: 'safe', min: 0, max: 65535 }, 'an integer from 0 to 65535')
+    let host = rd('host', '127.0.0.1', (v) => typeof v === 'string' &amp;&amp; v !== '', 'a non-empty string', `'127.0.0.1'`)
+    let heartbeatMs = rd('heartbeatMs', 30000, (v) => Number.isSafeInteger(v) &amp;&amp; (v === 0 || (v >= 1000 &amp;&amp; v &lt;= 600000)), 'an integer: 0 (disabled) or from 1000 to 600000', '30000')
+
+    return {
+        ...po,
+        port,
+        host,
+        heartbeatMs,
+    }
+}
+
+
+/**
+ * 建立WebSocket伺服器(協定版本2; 與1.x不互通)
+ *
+ * 身分驗證責任: 本套件不驗證token, 只於各關卡呼叫使用方注入之函數; 未注入時之預設為放行或無身分.
+ * 使用方須自行完整驗證——verifyConn 驗連線與每則請求之token(含本系統使用者存在、啟用、部署方授權), 於握手(apiType='connect')與每則請求(apiType='execute'、'push')各呼叫一次, 回傳(或resolve)嚴格等於true才放行, 其他值、拋錯或reject一律拒絕(permission denied), token撤銷於下一則請求即生效;
+ * 未給verifyConn時全部連線與請求一律放行(須自行於上層控管存取); 本套件不提供依token反查執行身分之關卡與表操作授權; 處理函數之ctx不含token(execute之ctx為{ clientId, address }, clientPush之ctx為{ clientId, address, mode }),
+ * 需依身分授權之函數, 由使用方於請求之input內帶應用層token, 於execute、clientPush之處理函數內自行反查並同等完整驗證(不可只解碼或只查id), 含函數層級之角色或成員檢查.
+ * 權杖由用戶端於握手之hello訊框以authorization送出(不放網址, 不進伺服器之存取紀錄與代理紀錄).
+ *
+ * 協定與會期(分片與組裝、握手、請求與回覆、推送、取消、逾時、資源上限、監聽者隔離、診斷遮罩)由w-convercr提供, 本類別只管理傳輸(http伺服器與ws升級、線上格式、心跳、關閉碼、停止).
+ * 不檢查升級請求之Origin(瀏覽器之跨站連線與其他連線同樣只以verifyConn判定; 升級請求之標頭含origin, 於verifyConn之headers可取得).
  *
  * @class
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Integer} [opt.port=8080] 輸入WebSocket伺服器所在port，預設8080
- * @param {Integer} [opt.strSplitLength=1000000] 輸入傳輸封包長度整數，預設為1000000，非正整數時每次傳送皆發出error事件並改用1000000
- * @param {Integer} [opt.maxMessageBytes=104857600] 輸入單一連線接收中之訊息累計長度上限整數，同時作為ws之maxPayload，預設為104857600(100 MiB)，無效值改用預設
- * @param {Integer} [opt.maxPending=16] 輸入單一連線接收中之訊息數上限整數，範圍1至256，預設為16，無效值改用預設
- * @param {Boolean} [opt.debug=false] 輸入是否於選項值無效而改用預設時輸出提示，須為true才生效，預設false
- * @param {Function} [opt.funLog=null] 輸入提示輸出函數，格式為(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
- * @returns {Object} 回傳通訊物件，可監聽事件open、error、clientChange、execute、broadcast、deliver，可使用函數broadcast
+ * @param {Integer} [opt.port=8080] 輸入伺服器之埠(0～65535整數或數字字串, 0為系統配發, 實際之埠見funLog之'listening'事件)，預設8080
+ * @param {String} [opt.host='127.0.0.1'] 輸入綁定位址，預設'127.0.0.1'(只接受本機連線)，需對外服務者明給'0.0.0.0'
+ * @param {Integer} [opt.heartbeatMs=30000] 輸入心跳間隔毫秒數(0為停用, 否則1000～600000)，預設30000；每個間隔對連線送ws ping，連續兩個完整間隔未收到該連線之任何訊框、ws ping或pong者強制中斷(間隔之相位與連線建立時刻無關, 故完全無聲之連線於建立後約2～3個間隔內被切斷)
+ * @param {Function} [opt.verifyConn] 輸入身分驗證函數(sync或async)，以({ apiType, authorization, query, headers, address })呼叫，apiType為'connect'(握手)、'execute'或'push'(每則請求)，回傳(或resolve)嚴格等於true才放行；未給全部放行；給了而非函數時全部拒絕並發一則error
+ * @param {Integer} [opt.chunkBytes=524288] 輸入每片位元組數(16384～1048576)，預設512KB；同時決定單一ws訊框之上限(chunkBytes + 128)
+ * @param {Integer} [opt.maxMessageBytes=104857600] 輸入單一訊息位元組上限(≥chunkBytes)，預設max(104857600, chunkBytes)
+ * @param {Integer} [opt.maxPendingPerConn=16] 輸入每連線組裝中訊息數上限(1～256)，預設16
+ * @param {Integer} [opt.maxPendingBytesPerConn] 輸入每連線組裝中位元組上限(≥maxMessageBytes)，預設maxMessageBytes
+ * @param {Integer} [opt.maxPendingBytesTotal] 輸入全部連線組裝中位元組上限(≥maxPendingBytesPerConn)，預設max(4×maxMessageBytes, maxPendingBytesPerConn)
+ * @param {Integer} [opt.maxInflightPerConn=64] 輸入每連線請求名額(1～1024)：處理中之execute與回覆外送中者合計，回覆全部片段獲ack才釋放；推送外送達此數時pushAll、pushTo以'server busy'落定，預設64
+ * @param {Integer} [opt.window=4] 輸入送出時同時未ack之片數上限(1～16)，預設4
+ * @param {Integer} [opt.ackTimeoutMs=30000] 輸入每片ack逾時毫秒數(≥1000)，同時為握手期限，預設30000
+ * @param {Integer} [opt.partialTtlMs=60000] 輸入未組完訊息之存活毫秒數(≥1000)，預設60000
+ * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，e為凍結之{ type, ... }(wsemi getTrace之形狀)，type為核心之'send-chunk'、'ack'、'ack-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'reply-dropped'、'verify-late'、'hello-timeout'、'stop'，及本層之'heartbeat-tick'、'heartbeat-timeout'、'ws-error'、'stop-drain-timeout'，不含資料值
+ * @param {Function} [opt.funLog] 輸入診斷輸出函數(label, safe, detail)=>{}(wsemi getDiag)，給予時診斷只交給它
+ * @param {Boolean} [opt.logDetail=false] 輸入console是否輸出遮罩後之細節，預設false
+ * @param {Boolean} [opt.debug=false] 輸入opt無效時是否警告(不含值)，預設false
+ * @returns {Object} 回傳通訊物件wo(evem)，具ready(Promise恆resolve布林值)、stop()、pushAll()、pushTo()，事件execute、clientPush、connChange、error
  * @example
  *
- * import WConverwsServer from 'w-converws/dist/w-converws-server.umd.js'
+ * import WConverwsServer from 'w-converws/src/WConverwsServer.mjs'
  *
- * let opt = {
+ * let wo = new WConverwsServer({
  *     port: 8080,
- * }
- *
- * //new
- * let wo = new WConverwsServer(opt)
- *
- * wo.on('open', function() {
- *     console.log(`Server[port:${opt.port}]: open`)
- *
- *     //broadcast
- *     // let n = 0
- *     // setInterval(() => {
- *     //     n += 1
- *     //     let o = {
- *     //         text: `server broadcast hi(${n})`,
- *     //         data: new Uint8Array([66, 97, 115]), //support Uint8Array data
- *     //     }
- *     //     wo.broadcast(o, function (prog) {
- *     //         console.log('broadcast prog', prog)
- *     //     })
- *     // }, 1000)
- *
+ *     verifyConn: async ({ apiType, authorization }) => {
+ *         return authorization === 'Bearer my-token' //依使用方之身分來源判定
+ *     },
  * })
- * wo.on('error', function(err) {
- *     console.log(`Server[port:${opt.port}]: error`, err)
- * })
- * wo.on('clientChange', function(clients) {
- *     console.log(`Server[port:${opt.port}]: now clients: ${clients.length}`)
- * })
- * wo.on('execute', function(func, input, callback) {
- *     console.log(`Server[port:${opt.port}]: execute`, func, input)
  *
+ * wo.on('execute', function(func, input, pm, ctx) {
  *     if (func === 'add') {
- *         let r = input.p1 + input.p2
- *         callback(r)
+ *         pm.resolve(input.p1 + input.p2)
  *     }
+ *     else {
+ *         pm.reject('unknown func')
+ *     }
+ * })
+ * wo.on('clientPush', function(data, ctx) {
+ *     console.log('clientPush', ctx.mode, data)
+ * })
+ * wo.on('connChange', function(clientIds) {
+ *     console.log('clients', clientIds.length)
+ * })
+ * wo.on('error', function(msg) {
+ *     console.log('error', msg)
+ * })
  *
- * })
- * wo.on('broadcast', function(data) {
- *     console.log(`Server[port:${opt.port}]: broadcast`, data)
- * })
- * wo.on('deliver', function(data) {
- *     console.log(`Server[port:${opt.port}]: deliver`, data)
+ * wo.ready.then((ok) => {
+ *     console.log('ready', ok)
  * })
  *
  */
-function WConverwsServer(opt = {}) {
+function WConverwsServer(opt) {
 
+    //po, 先於任何副作用解析(同步throw只限已移除之鍵)
+    let po = parseOpt(opt)
 
-    //default
-    if (!opt.port) {
-        opt.port = 8080
-    }
-    if (opt.strSplitLength === undefined || opt.strSplitLength === null) { //0、空字串等無效值不在此靜默改用預設, 交由sendSplitData每次送出時通報
-        opt.strSplitLength = 1000000
-    }
+    //wo
+    let wo = new Evem()
 
+    //diag, 與核心共用(轉接層自身之診斷與核心之診斷走同一個輸出)
+    let diag = getDiag({ logDetail: po.logDetail, funLog: po.funLog }, { safeKeys: ['apiType', 'code', 'count'] })
 
-    //rd, 讀取新增之選項, 不改寫呼叫端傳入之opt
-    let rd = getOptReader('w-converws server', opt)
-    let maxMessageBytes = rd.int('maxMessageBytes', 104857600, { use: 'safe', min: 1 }, 'a positive safe integer')
-    let maxPending = rd.int('maxPending', 16, { use: 'safe', min: 1, max: 256 }, 'an integer from 1 to 256')
+    //trace, 轉接層自有之觀察事件(與核心同一個onTrace出口; 未給onTrace者為null)
+    let trace = getTrace({ onTrace: po.onTrace })
 
+    //ss, 會期層(協定、握手、派發、推送、違規處置、監聽者隔離); po.errs由核心於下一個微任務發出
+    let ss = createServerSession({ po, wo, diag })
 
-    //ee
-    let ee = evem()
-
-
-    //eeEmit, 逐一派發, 監聽者拋錯不使行程結束
-    let eeEmit = genEeEmit(ee)
-
-
-    //serverSettings
-    let serverSettings = {
-        port: opt.port,
-        maxPayload: Math.min(maxMessageBytes, 2147483647), //預設值與ws預設(100 MiB)相同; ws以「| 0」取整, 超過2^31-1者會變負數而使上限失效, 故以2^31-1為頂
-        perMessageDeflate: {
-            zlibDeflateOptions: {
-                // See zlib defaults.
-                chunkSize: 1024,
-                memLevel: 7,
-                level: 3
-            },
-            zlibInflateOptions: {
-                chunkSize: 10 * 1024
-            },
-            // Other options settable:
-            clientNoContextTakeover: true, // Defaults to negotiated value.
-            serverNoContextTakeover: true, // Defaults to negotiated value.
-            serverMaxWindowBits: 10, // Defaults to negotiated value.
-            // Below options specified as default values.
-            concurrencyLimit: 10, // Limits zlib concurrency for perf.
-            threshold: 1024 // Size (in bytes) below which messages
-            // should not be compressed if context takeover is disabled.
-        },
-    }
-
-
-    //wss
-    let wss = null
-    try {
-        wss = new WebSocketServer(serverSettings)
-    }
-    catch (err) {
-        error({ msg: 'can not create websocket', err })
-    }
-
-
-    //check
-    if (!wss) {
-        return ee
-    }
-
-
-    /**
-     * WebSocket監聽開啟事件
-     *
-     * @memberof WConverwsServer
-     * @example
-     * wo.on('open', function() {
-     *     ...
-     * })
-     */
-    function onOpen() {} onOpen()
-    function open() {
-        eeEmit('open')
-    }
-    wss.on('listening', function () {
-        open() //於實際監聽(listening)後才發出, 啟動失敗者不發出
-    })
-
-
-    /**
-     * WebSocket監聽錯誤事件
-     *
-     * @memberof WConverwsServer
-     * @param {*} err 傳入錯誤訊息
-     * @example
-     * wo.on('error', function(err) {
-     *     ...
-     * })
-     */
-    function onError() {} onError()
-    function error(err) {
-        eeEmit('error', err)
-    }
-    wss.on('error', function (err) {
-        error({ msg: 'can not create websocket', err }) //如EADDRINUSE, 不使行程結束
-    })
-
-
-    /**
-     * WebSocket監聽客戶端變更(上下線)事件
-     *
-     * @memberof WConverwsServer
-     * @example
-     * wo.on('clientChange', function(clients) {
-     *     ...
-     * })
-     */
-    function onClientChange() {} onClientChange()
-    function clientChange() {
-        eeEmit('clientChange', clients)
-    }
-
-
-    //connection
-    let clients = []
-    wss.on('connection', function(wsc, req) {
-        //console.log('connection', wsc)
-        //console.log('connection', req.connection.remoteAddress)
-
-
-        //error, 須先於任何其他處理掛上, 否則任一連線之ws錯誤(如不合規之框)會使行程結束; 該連線由ws自行關閉, 其餘連線照常服務
-        wsc.on('error', function (err) {
-            error({ msg: 'websocket error', err })
-        })
-
-
-        //merger, 每條連線各自一份封包合併暫存, 連線關閉即整份釋放
-        let merger = createMergeSplitData({ maxMessageBytes, maxPending })
-
-
-        //bInvalid, 是否已判定違規而關閉中
-        let bInvalid = false
-
-
-        //client connected
-        clients.push(wsc)
-        clientChange()
-
-
-        //client close
-        wsc.on('close', function () {
-
-            //釋放暫存
-            merger.clear()
-
-            //移除該連線之triggerBroadcast監聽
-            ee.removeListener('triggerBroadcast', triggerBroadcast)
-
-            //刪除ws
-            clients = clients.filter(function(wst) {
-                return wst !== wsc
-            })
-            clientChange()
-
-        })
-
-
-        function sendData(data, cbProgress) {
-            //console.log('sendData', data)
-            if (wsc.readyState === WebSocket.OPEN) {
-
-                //sendSplitData
-                sendSplitData(wsc, opt.strSplitLength, data, cbProgress, function (err) {
-                    error({ msg: 'can not send message', err })
-                })
-
-            }
+    //guardCore, 呼叫核心之入口: 非預期之同步拋錯只進診斷, 不外洩到傳輸之事件發射端或計時器(會成為uncaughtException使行程結束), 亦不跳過轉接層之收尾
+    function guardCore(label, fn) {
+        try {
+            return fn()
         }
+        catch (err) {
+            diag(label, undefined, () => err, 'error')
+        }
+    }
 
+    //emitError, 轉接層自身之error事件(固定詞彙)
+    function emitError(msg, getDetail) {
+        diag(msg, undefined, getDetail, 'error')
+        guardCore('emit failed', () => ss.emit('error', msg))
+    }
 
-        //bind for execute
-        wsc.sendData = sendData
+    //stopStep, stop之一個步驟: 非預期拋錯只通報'stop failed', 其後之步驟照做(stop恆resolve且不跳過清計時器與關埠)
+    async function stopStep(fn) {
+        try {
+            await fn()
+        }
+        catch (err) {
+            emitError('stop failed', () => err)
+        }
+    }
 
+    //server, ws以自建之http伺服器接管升級(停止時才能強制關閉全部socket)
+    let server = http.createServer((req, res) => {
+        try {
+            onHttp(req, res)
+        }
+        catch (err) {
+            diag('http failed', undefined, () => err, 'error') //不得成為uncaughtException: 中斷該請求
+            res.destroy()
+        }
+    })
+    let wss = new WebSocketServer({
+        server,
+        maxPayload: po.chunkBytes + MAX_FRAME_EXTRA, //控制訊框(≤16KiB)與一片(chunkBytes + 標頭)皆在內; 超過者ws以1009關閉
+        perMessageDeflate: false, //訊框為已分片之二進位, 壓縮只增加CPU與解壓放大之風險
+    })
 
-        function parserData(data) {
-            //console.log('parserData', data)
+    //stopping, 停止中(stop()同步設定, 其後之連線一律以4001關閉; 核心之stopSessions於stop本體內呼叫)
+    let stopping = false
 
-            //_mode
-            let _mode = get(data, '_mode', '')
-
-            //cbResult for execute
-            function cbResult(output) {
-
-                //add output
-                data['output'] = output
-
-                //delete input, 因input可能很大故回傳數據不包含原input
-                delete data['input']
-
-                //sendData
-                sendData(data, null) //回傳執行結果就不處理進度回調
-
+    //draining, 已送出4001而待其完成關閉交握之ws(含stop開始後才升級完成者); stop等到此集合清空或逾STOP_DRAIN_MS
+    let draining = new Set()
+    let drainNotify = null
+    function trackDrain(ws) {
+        if (ws.readyState === WebSocket.CLOSED || draining.has(ws)) {
+            return
+        }
+        draining.add(ws)
+        ws.once('close', () => {
+            draining.delete(ws)
+            if (draining.size === 0 &amp;&amp; drainNotify) {
+                drainNotify()
             }
+        })
+    }
 
-            //emit
-            if (_mode === 'execute') {
+    //recs, 全部ws連線(id → rec; 含尚在握手者)
+    let recs = new Map()
 
-                //func
-                let func = get(data, 'func', '')
+    //hbTimer, 心跳計時器
+    let hbTimer = null
 
-                //input
-                let input = get(data, 'input')
+    //listening, 已進入監聽(其後之http伺服器錯誤不是listen failed)
+    let listening = false
 
-                //execute 執行
-                eeEmit('execute', func, input, cbResult, sendData)
-
-            }
-            else if (_mode === 'broadcast') {
-
-                //broadcast 廣播
-                eeEmit('broadcast', get(data, 'data'))
-
-            }
-            else if (_mode === 'deliver') {
-
-                //deliver 交付
-                eeEmit('deliver', get(data, 'data'))
-
+    //sweep, 心跳之一個間隔: 連續兩個間隔無任何來訊者強制中斷, 其餘送ws ping(對已通過握手者另送控制訊框ping, 供不顯示ws ping之瀏覽器端偵測伺服器存活)
+    function sweep() {
+        if (trace) {
+            trace('heartbeat-tick', { count: recs.size })
+        }
+        let ready = new Set(guardCore('sweep failed', () => ss.connIds())) //取不到時該次只略過控制框ping
+        for (let rec of [...recs.values()]) {
+            if (rec.seen) {
+                rec.seen = false
+                rec.idle = 0
             }
             else {
-                error({ msg: 'can not find _mode in data', err: data })
+                rec.idle += 1
             }
-
+            if (rec.idle >= 2) {
+                if (trace) {
+                    trace('heartbeat-timeout', {})
+                }
+                terminateWs(rec)
+                continue
+            }
+            try {
+                rec.ws.ping()
+            }
+            catch (err) {}
+            if (ready.has(rec.id)) {
+                try {
+                    sendFrame(rec, encodeControl({ t: 'ping' }))
+                }
+                catch (err) {}
+            }
         }
-
-
-        function invalid() {
-
-            //已判定違規而關閉中, 其後收到之封包一律丟棄
-            bInvalid = true
-
-            //釋放暫存
-            merger.clear()
-
-            //error, 不附收到之內容
-            error({ msg: 'invalid packet' })
-
-            //以關閉碼1008關閉該連線
-            wsc.close(1008)
-
-        }
-
-
-        function message(message) {
-            //console.log('message', message)
-
-            //已判定違規而關閉中
-            if (bInvalid) {
-                return
-            }
-
-            //merge
-            let r = merger.merge(message)
-
-            //違規
-            if (r.type === 'invalid') {
-                invalid()
-                return
-            }
-
-            //parserData
-            if (r.type === 'data') {
-                parserData(r.data)
-            }
-
-        }
-        wsc.on('message', message)
-
-
-        function triggerBroadcast(data, cbProgress) {
-
-            //msg
-            let msg = {
-                _mode: 'broadcast',
-                data,
-            }
-
-            //sendData
-            sendData(msg, cbProgress)
-
-        }
-
-
-        //triggerBroadcast, 需對全部客戶端廣播, 不能清除過去監聽事件
-        ee.on('triggerBroadcast', triggerBroadcast)
-
-
-    })
-
-
-    /**
-     * WebSocket監聽客戶端執行事件
-     *
-     * @memberof WConverwsServer
-     * @param {String} func 傳入執行函數名稱字串
-     * @param {*} input 傳入執行函數之輸入數據
-     * @param {Function} callback 傳入執行函數之回調函數
-     * @param {Function} sendData 傳入執行函數之強制回傳函數，提供傳送任意訊息給客戶端，供由服器多次回傳數據之用
-     * @example
-     * wo.on('execute', function(func, input, callback, sendData) {
-     *     ...
-     * })
-     */
-    function onExecute() {} onExecute()
-
-
-    /**
-     * WebSocket監聽客戶端廣播事件
-     *
-     * @memberof WConverwsServer
-     * @param {*} data 傳入廣播訊息
-     * @example
-     * wo.on('broadcast', function(data) {
-     *     ...
-     * })
-     */
-    function onBroadcast() {} onBroadcast()
-
-
-    /**
-     * WebSocket監聽客戶端交付事件
-     *
-     * @memberof WConverwsServer
-     * @param {*} data 傳入交付訊息
-     * @example
-     * wo.on('deliver', function(data) {
-     *     ...
-     * })
-     */
-    function onDeliver() {} onDeliver()
-
-
-    /**
-     * WebSocket通訊物件對客戶端廣播函數
-     *
-     * @memberof WConverwsServer
-     * @function broadcast
-     * @param {*} data 輸入廣播函數之輸入資訊
-     * @example
-     * let data = {...}
-     * wo.broadcast(data)
-     */
-    ee.broadcast = function (data, cbProgress = function () {}) {
-        eeEmit('triggerBroadcast', data, cbProgress)
     }
 
+    //sendFrame, 送出一個二進位框(連線非開啟時拋錯, 呼叫端視為未送出)
+    function sendFrame(rec, frame) {
+        if (rec.closing || rec.ws.readyState !== WebSocket.OPEN) {
+            throw new Error('not open')
+        }
+        rec.ws.send(frame, { binary: true })
+    }
 
-    return ee
+    //terminateWs, 立即中斷(不送關閉框); 拋錯不外洩
+    function terminateWs(rec) {
+        rec.closing = true
+        try {
+            rec.ws.terminate()
+        }
+        catch (err) {}
+    }
+
+    //closeWs, 以關閉碼關閉(送出關閉框, 其後之來訊丟棄; 對端逾時不回應者強制中斷); 冪等
+    function closeWs(rec, code, reason) {
+        if (rec.closed) {
+            return
+        }
+        rec.closing = true
+        try {
+            rec.ws.close(code, reason)
+        }
+        catch (err) {}
+        if (rec.closeTimer === null) {
+            rec.closeTimer = unref(setTimeout(() => {
+                rec.closeTimer = null
+                try {
+                    rec.ws.terminate()
+                }
+                catch (err) {}
+            }, CLOSE_GRACE_MS))
+        }
+    }
+
+    //nextAckId, 配發請求序號(u32循環, 跳過表內仍在等候者)
+    function nextAckId(rec) {
+        do {
+            rec.ackSeq = (rec.ackSeq + 1) >>> 0
+        } while (rec.acks.has(rec.ackSeq))
+        return rec.ackSeq
+    }
+
+    //onConnection
+    function onConnection(ws, req) {
+
+        //ws之error監聽須最先掛上: 無監聽者之error事件會成為uncaughtException使行程結束(框錯誤、TCP重置皆經此)
+        let rec = { id: '', ws, h: null, acks: new Map(), ackSeq: 0, seen: true, idle: 0, closeTimer: null, closed: false, closing: false, errEmitted: false }
+        ws.on('error', (err) => {
+            let code = safeCode(err)
+            if (trace) {
+                trace('ws-error', { code }) //傳輸層之錯誤只進觀察事件(框錯誤另依下列通報一次)
+            }
+            //ws自己偵測之框錯誤(未遮罩框、超長框、非法UTF-8、保留位元、非法opcode等): 該連線已由ws關閉, 通報一次
+            if (/^WS_ERR_/.test(code) &amp;&amp; !rec.errEmitted) {
+                rec.errEmitted = true
+                emitError('protocol error')
+            }
+        })
+
+        //ws之close監聽同樣先掛上: 其後任一步非預期拋錯(由connection之捕捉中斷該連線)時, 仍由此清除連線表之登記並通知核心
+        ws.on('close', () => {
+            rec.closed = true
+            rec.closing = true
+            if (rec.closeTimer !== null) {
+                clearTimeout(rec.closeTimer)
+                rec.closeTimer = null
+            }
+            rec.acks.clear()
+            recs.delete(rec.id)
+            if (rec.h !== null) {
+                guardCore('close failed', () => rec.h.onClose())
+            }
+        })
+
+        //停止中: 不進會期, 直接以4001關閉
+        if (stopping) {
+            rec.closing = true
+            try {
+                ws.close(4001, 'disconnected by server')
+            }
+            catch (err) {}
+            trackDrain(ws) //stop開始後才升級完成者亦納入排乾
+            return
+        }
+
+        //id
+        let id = genID()
+        while (recs.has(id)) {
+            id = genID()
+        }
+        rec.id = id
+        recs.set(id, rec)
+
+        //conn, 核心所需之傳輸物件
+        let conn = {
+            id,
+            address: req &amp;&amp; req.socket &amp;&amp; typeof req.socket.remoteAddress === 'string' ? req.socket.remoteAddress : '',
+            query: parseQuery(req &amp;&amp; req.url),
+            headers: { ...(req &amp;&amp; req.headers) },
+            sendChunk: (meta, bytes, ackCb) => {
+                if (rec.closing || ws.readyState !== WebSocket.OPEN) {
+                    return false
+                }
+                let ackId = nextAckId(rec)
+                let frame = null
+                try {
+                    frame = encodeChunk(ackId, meta, bytes)
+                }
+                catch (err) {
+                    return false
+                }
+                rec.acks.set(ackId, ackCb)
+                try {
+                    ws.send(frame, { binary: true })
+                }
+                catch (err) {
+                    rec.acks.delete(ackId)
+                    return false
+                }
+                return { release: () => rec.acks.delete(ackId) }
+            },
+            sendControl: (obj) => {
+                let o = obj
+                if (obj.t === 'hello') {
+                    o = { ...obj, heartbeatMs: po.heartbeatMs } //傳輸專屬鍵: 供用戶端偵測伺服器存活
+                }
+                sendFrame(rec, encodeControl(o))
+            },
+            close: (reason) => {
+                closeWs(rec, closeCodeOf(reason), reason)
+            },
+            terminate: () => {
+                terminateWs(rec) //已交給傳輸之位元組無從收回(ack逾時、握手逾時): 異常中斷, 使對端重連
+            },
+        }
+
+        //h, 核心之處理器(握手由客戶端hello之authorization經verifyConn驗證)
+        let h = null
+        try {
+            h = ss.attach(conn)
+        }
+        catch (err) {
+            diag('attach failed', undefined, () => err, 'error')
+            terminateWs(rec)
+        }
+        rec.h = h
+
+        ws.on('pong', () => {
+            rec.seen = true
+        })
+
+        //對端之ws ping亦為來訊(只送ping而不回pong者同樣存活); pong由ws自動回覆
+        ws.on('ping', () => {
+            rec.seen = true
+        })
+
+        ws.on('message', (data, isBinary) => {
+            if (rec.closing || h === null) {
+                return //已關閉或關閉中: 其後之來訊丟棄
+            }
+            rec.seen = true
+            try {
+                if (isBinary !== true) {
+                    h.onViolation() //文字框
+                    return
+                }
+                let u8 = toU8(data)
+                let f = u8 === null ? null : decodeFrame(u8)
+                if (f === null) {
+                    h.onViolation() //解不出之框、未知種類、畸形或超長之控制框
+                    return
+                }
+                if (f.kind === 'chunk') {
+                    let acked = false
+                    h.onChunk(f.meta, f.bytes, (r) => {
+                        if (acked) {
+                            return
+                        }
+                        acked = true
+                        try {
+                            sendFrame(rec, encodeAck(f.ackId, r !== null &amp;&amp; typeof r === 'object' &amp;&amp; r.ok === true, r !== null &amp;&amp; typeof r === 'object' ? r.code : undefined))
+                        }
+                        catch (err) {} //連線已結束: 不送
+                    })
+                }
+                else if (f.kind === 'ack') {
+                    let cb = rec.acks.get(f.ackId)
+                    if (cb === undefined) {
+                        return //遲到或重複: 靜默忽略
+                    }
+                    rec.acks.delete(f.ackId)
+                    try {
+                        cb(f.ok ? { ok: true } : { ok: false, code: f.code })
+                    }
+                    catch (err) {}
+                }
+                else if (f.obj.t === 'hello') {
+                    h.onHello({ v: f.obj.v, chunkBytes: f.obj.chunkBytes, authorization: f.obj.authorization })
+                }
+                else {
+                    h.onViolation() //未知之t
+                }
+            }
+            catch (err) {
+                diag('receive failed', undefined, () => err, 'error')
+            }
+        })
+    }
+
+    wss.on('connection', (ws, req) => {
+        try {
+            onConnection(ws, req)
+        }
+        catch (err) {
+            //內部非預期之例外不得成為uncaughtException: 中斷該連線
+            diag('connection failed', undefined, () => err, 'error')
+            try {
+                ws.terminate()
+            }
+            catch (err2) {}
+        }
+    })
+
+    //wss之error(含http伺服器之錯誤轉送): 由下方server之error監聽處理, 此處只防無監聽者而拋錯
+    wss.on('error', () => {})
+
+    //ready/listen
+    let readyResolve = null
+    server.on('error', (err) => {
+        if (!listening) {
+            emitError('listen failed', () => err)
+            if (readyResolve) {
+                readyResolve(false)
+            }
+        }
+        else {
+            diag('server error', { code: safeCode(err) }, () => err, 'error')
+        }
+    })
+
+    /**
+     * 啟動完成之Promise，恆resolve不reject：監聽完成後resolve true，啟動失敗(含埠被占)resolve false並發error('listen failed')；啟動前已呼叫stop()者resolve false
+     *
+     * @memberof WConverwsServer
+     */
+    wo.ready = Promise.resolve().then(() => new Promise((resolve) => {
+        if (stopping) {
+            resolve(false)
+            return
+        }
+        readyResolve = resolve
+        server.once('listening', () => {
+            listening = true
+            if (stopping) {
+                resolve(false)
+                return
+            }
+            if (po.heartbeatMs > 0) {
+                hbTimer = unref(setInterval(sweep, po.heartbeatMs))
+            }
+            if (typeof po.funLog === 'function') {
+                try {
+                    let a = server.address()
+                    let r = po.funLog('listening', { port: a !== null &amp;&amp; typeof a === 'object' ? a.port : po.port, host: po.host })
+                    if (r &amp;&amp; typeof r.then === 'function') {
+                        r.then(null, () => {})
+                    }
+                }
+                catch (err) {}
+            }
+            resolve(true)
+        })
+        try {
+            server.listen(po.port, po.host)
+        }
+        catch (err) {
+            emitError('listen failed', () => err)
+            resolve(false)
+        }
+    }))
+
+    /**
+     * 對當下已通過握手之全部連線各送一次(資料只序列化一次)
+     *
+     * @memberof WConverwsServer
+     * @function pushAll
+     * @param {*} data 輸入資料
+     * @param {Function} [cbProgress] 輸入進度回調({ prog, p, m })，prog為0～100整數(依ack計)、p為已確認之位元組數(各連線合計)、m為'upload'
+     * @returns {Promise} 回傳Promise，resolve{ total, ok, failed }(個別連線之失敗——外送達maxInflightPerConn、途中斷線、ack逾時——計入failed, 不reject)；只有整體性之失敗才reject: 資料不可序列化'invalid output: must be serializable'、過大'message too large'、停止中'disconnected'
+     */
+    wo.pushAll = function(data, cbProgress) {
+        if (stopping) {
+            return Promise.reject('disconnected') //stop()同步設定stopping; 核心之stopSessions於微任務才生效, 同一同步堆疊內stop()之後之推送由此擋下
+        }
+        return ss.pushAll(data, cbProgress)
+    }
+
+    /**
+     * 對單一連線送出
+     *
+     * @memberof WConverwsServer
+     * @function pushTo
+     * @param {String} clientId 輸入連線id(connChange、execute之ctx.clientId)
+     * @param {*} data 輸入資料
+     * @param {Function} [cbProgress] 輸入進度回調({ prog, p, m })
+     * @returns {Promise} 回傳Promise，全部片段ack即resolve；連線不存在或途中斷線reject'disconnected'、外送達maxInflightPerConn reject'server busy'、ack逾時reject'timeout'
+     */
+    wo.pushTo = function(clientId, data, cbProgress) {
+        if (stopping) {
+            return Promise.reject('disconnected') //同pushAll
+        }
+        return ss.pushTo(clientId, data, cbProgress)
+    }
+
+    let stopPm = null
+
+    /**
+     * 停止(恆resolve, 冪等): 其後之連線與推送一律拒 → 核心結束全部會期(在途與外送中者落定、組裝與計時器清空) → 以關閉碼4001關閉全部連線(含尚在握手者; 至多等2秒完成關閉交握, 逾時強制中斷) → 關閉http伺服器(埠隨即可再監聽)
+     *
+     * @memberof WConverwsServer
+     * @function stop
+     * @returns {Promise} 回傳Promise，恆resolve，失敗以error事件通知
+     */
+    wo.stop = function() {
+        if (stopPm) {
+            return stopPm
+        }
+        stopping = true
+        //本體延至微任務執行, 使stopPm先於任何觀察通知(含核心stopSessions之stop trace)賦值: 其中再呼叫stop()得同一Promise
+        stopPm = Promise.resolve().then(async () => {
+            await stopStep(() => ss.stopSessions())
+            if (hbTimer !== null) {
+                clearInterval(hbTimer)
+                hbTimer = null
+            }
+            await wo.ready //監聽(或失敗)已定: 其後server.close才有確定之對象
+
+            //全部ws連線(含尚在握手者)以4001關閉, 至多等STOP_DRAIN_MS(用戶端回關閉框後各自結束), 其餘強制中斷
+            await stopStep(async () => {
+                let list = []
+                try {
+                    list = [...wss.clients]
+                }
+                catch (err) {}
+                for (let ws of list) {
+                    try {
+                        ws.close(4001, 'disconnected by server')
+                    }
+                    catch (err) {}
+                    trackDrain(ws)
+                }
+                if (draining.size > 0) {
+                    let t = null
+                    let timedOut = false
+                    await new Promise((resolve) => {
+                        drainNotify = resolve
+                        t = setTimeout(() => {
+                            timedOut = true
+                            resolve()
+                        }, STOP_DRAIN_MS)
+                    })
+                    drainNotify = null
+                    clearTimeout(t)
+                    if (timedOut &amp;&amp; trace) {
+                        trace('stop-drain-timeout', { count: draining.size })
+                    }
+                }
+            })
+            await stopStep(() => {
+                for (let ws of [...wss.clients]) {
+                    try {
+                        ws.terminate()
+                    }
+                    catch (err) {}
+                }
+            })
+
+            //關閉http伺服器(含升級中而尚未成為ws之連線)
+            try {
+                wss.close()
+            }
+            catch (err) {
+                emitError('stop failed', () => err)
+            }
+            await new Promise((resolve) => {
+                let t = setTimeout(resolve, STOP_DRAIN_MS)
+                let done = () => {
+                    clearTimeout(t)
+                    resolve()
+                }
+                try {
+                    server.close(done) //未在監聽者(啟動失敗)之回呼帶錯誤, 同樣視為完成
+                    if (typeof server.closeAllConnections === 'function') {
+                        server.closeAllConnections()
+                    }
+                }
+                catch (err) {
+                    emitError('stop failed', () => err)
+                    done()
+                }
+            })
+        })
+        return stopPm
+    }
+
+    return wo
 }
+
+
+//parseOpt掛為靜態屬性而非具名匯出: 建置入口只可有default匯出, 否則UMD之module.exports為物件而非建構子
+WConverwsServer.parseOpt = parseOpt
 
 
 export default WConverwsServer
@@ -496,7 +775,7 @@ export default WConverwsServer
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 08:47:19 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 16 2026 15:36:59 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
