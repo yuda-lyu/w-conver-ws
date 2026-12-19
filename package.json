@@ -1,13 +1,13 @@
 {
   "name": "w-converws",
-  "version": "1.0.121",
+  "version": "1.0.122",
   "description": "以WebSocket提供前後端函數執行、廣播與交付之通訊器",
   "main": "dist/w-converws-server.umd.js",
   "dependencies": {
-    "w-convercr": "^1.0.4",
-    "w-websocket-client": "^1.0.116",
+    "w-convercr": "^1.0.5",
+    "w-websocket-client": "^1.0.117",
     "ws": "^8.23.2",
-    "wsemi": "^1.9.117"
+    "wsemi": "^1.9.118"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.41"
