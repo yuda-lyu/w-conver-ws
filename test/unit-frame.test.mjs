@@ -3,7 +3,7 @@ import {
     KIND_CHUNK, KIND_ACK, KIND_CONTROL, MAX_CONTROL_BYTES, MAX_FRAME_EXTRA, CODE_OTHER,
     CLOSE_CODES, closeCodeOf, reasonOfCode, toU8, encodeChunk, encodeAck, encodeControl, decodeFrame
 } from '../src/frame.mjs'
-import { ERR_CODES } from 'w-convercr/src/WConvercr.mjs'
+import { ERR_CODES } from 'w-conver-core/src/WConvercr.mjs'
 
 
 //線上格式(規則帳本〈線上格式〉): 全部為二進位框, 第1個位元組為種類; 本檔以手算之位元組向量驗證編解碼, 不以編碼器驗解碼器

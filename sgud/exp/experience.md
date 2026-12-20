@@ -2,7 +2,7 @@
 
 本檔為執行工作時特有之累積經驗,留給後續之嘗試、執行與判斷,由agent自行編列、擴充與維護.過長時抽出舊者為`experience_<年月日>.md`,並於本檔註明何時抽出.
 
-> 2026-12-15 抽出:協定 2 改版(轉接層＋共用核心 `w-convercr`)後,1.x 之字串分包合併器、`sendSplitData`、`genEeEmit` 皆已移除,其相關經驗(合併器每連線一份、累計上限、`pkn===1`、`maxPayload` 取整、二進位框 UTF-8、`join` 拋錯、`strSplitLength` 假值、選項兩層驗證、1.x 之機械變異等價判定、舊版互通工具)已原文抽出至 `experience_20261215.md`;其中仍適用者(ws 之 `'error'` 監聽先於一切、`close` 不立即結束、Windows 之測試寫法)改寫於下.
+> 2026-12-15 抽出:協定 2 改版(轉接層＋共用核心 `w-conver-core`)後,1.x 之字串分包合併器、`sendSplitData`、`genEeEmit` 皆已移除,其相關經驗(合併器每連線一份、累計上限、`pkn===1`、`maxPayload` 取整、二進位框 UTF-8、`join` 拋錯、`strSplitLength` 假值、選項兩層驗證、1.x 之機械變異等價判定、舊版互通工具)已原文抽出至 `experience_20261215.md`;其中仍適用者(ws 之 `'error'` 監聽先於一切、`close` 不立即結束、Windows 之測試寫法)改寫於下.
 
 ## 轉接層設計
 

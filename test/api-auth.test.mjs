@@ -2,7 +2,7 @@ import assert from 'assert'
 import { startServer, newClient, openClient, waitConns, waitEvent, createTracker } from './tools/harness.mjs'
 import { wireClient, startFake } from './tools/peer.mjs'
 import { rawClient } from './tools/net.mjs'
-import { ERR_CODES } from 'w-convercr/src/WConvercr.mjs'
+import { ERR_CODES } from 'w-conver-core/src/WConvercr.mjs'
 
 
 //身分驗證責任(規則帳本〈身分驗證責任〉): 套件只轉交驗證函數與其回傳, 不判讀身分; 握手與每則請求各驗一次, 嚴格等於true才放行.

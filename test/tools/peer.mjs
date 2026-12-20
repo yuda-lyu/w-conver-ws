@@ -2,7 +2,7 @@
 import http from 'http'
 import crypto from 'crypto'
 import WebSocket, { WebSocketServer } from 'ws'
-import { encodeEnvelope, decodeEnvelope, splitBytes } from 'w-convercr/src/WConvercr.mjs'
+import { encodeEnvelope, decodeEnvelope, splitBytes } from 'w-conver-core/src/WConvercr.mjs'
 import { toU8, encodeChunk, encodeAck, encodeControl, decodeFrame } from '../../src/frame.mjs'
 
 

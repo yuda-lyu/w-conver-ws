@@ -2,7 +2,7 @@
 
 本檔為套件設計與開發階段之規則帳本(藍圖),為要求程式碼須長成什麼樣,或由規格產出之測試(項目/說明/流程)有哪些,包含軸、單一擁有者、已知限制、破壞性變更紀錄,以及對應是哪些測試檔案或指令等,由agent自行編列、擴充與維護.當前已做到哪些記於`sgud/state/state.md`.過長時依類型拆為`rulebook_<類型>.md`,本檔只留索引.
 
-> 建立:2026-12-15(協定 2 改版).本套件為「ws 轉接層」:協定與會期核心一律用共用套件 `w-convercr`(下稱「核心」;其規則帳本為 `node_modules/w-convercr/sgud/rule/rulebook.md`,條目編號 `R-CR-nn`),本檔只留轉接層之規則;1.x 之舊規則(S1～S8、R1～R10)隨 1.x 之字串分包協定一併移除,其中新協定下仍適用之性質之對照見〈1.x 案之對照〉.同形之範例為 `w-conversi`(socket.io 轉接層),兩者之界線表、T 系列與介面逐項對齊.盤點指令一律於套件根執行(`git grep` 之範圍天然與 `.gitignore` 一致);行號隨改動漂移,以函數名與盤點指令重查為準.
+> 建立:2026-12-15(協定 2 改版).本套件為「ws 轉接層」:協定與會期核心一律用共用套件 `w-conver-core`(下稱「核心」;其規則帳本為 `node_modules/w-conver-core/sgud/rule/rulebook.md`,條目編號 `R-CR-nn`),本檔只留轉接層之規則;1.x 之舊規則(S1～S8、R1～R10)隨 1.x 之字串分包協定一併移除,其中新協定下仍適用之性質之對照見〈1.x 案之對照〉.同形之範例為 `w-conver-socketio`(socket.io 轉接層),兩者之界線表、T 系列與介面逐項對齊.盤點指令一律於套件根執行(`git grep` 之範圍天然與 `.gitignore` 一致);行號隨改動漂移,以函數名與盤點指令重查為準.
 
 ## 目錄
 
@@ -50,11 +50,11 @@
 | 傳輸之關閉:優雅(`ws.close(code, reason)`)與異常中斷(`ws.terminate()`) | **轉接層** | 核心呼叫 `conn.close`/`conn.terminate`,轉接層映射(T2) |
 | 關閉原因之詞彙(`connClose`、`error`、reject 值) | **核心**(`ERR_CODES`) | 轉接層不增列(〈失敗通道〉);轉接層自行發出者見該節 |
 
-換成其他傳輸(如 `w-conversi`)時,只換「轉接層」那一欄:核心之呼叫順序與入口相同,見核心 README〈轉接層須實作之介面〉.
+換成其他傳輸(如 `w-conver-socketio`)時,只換「轉接層」那一欄:核心之呼叫順序與入口相同,見核心 README〈轉接層須實作之介面〉.
 
 ## 〈進入檔〉
 
-- **規則**:`src/` 只有 `WConverwsServer.mjs`、`WConverwsClient.mjs`、`frame.mjs` 三個檔.兩個建構子入口模組**只有 `default` 匯出**(`parseOpt` 掛為建構子之靜態屬性,供測試取用),理由見〈建置〉;`frame.mjs` 非建置入口(檔名不以 `W` 起首,`toolg/gDistRollup.mjs` 之入口選取不含它).匯入路徑 `w-converws/src/WConverwsServer.mjs`、`w-converws/src/WConverwsClient.mjs` 與 `package.json` 之 `main`(`dist/w-converws-server.umd.js`)不變.1.x 之 `src/mergeSplitData.mjs`、`src/sendSplitData.mjs`、`src/genEeEmit.mjs` 已移除(核心取代).
+- **規則**:`src/` 只有 `WConverwsServer.mjs`、`WConverwsClient.mjs`、`frame.mjs` 三個檔.兩個建構子入口模組**只有 `default` 匯出**(`parseOpt` 掛為建構子之靜態屬性,供測試取用),理由見〈建置〉;`frame.mjs` 非建置入口(檔名不以 `W` 起首,`toolg/gDistRollup.mjs` 之入口選取不含它).匯入路徑 `w-conver-ws/src/WConverwsServer.mjs`、`w-conver-ws/src/WConverwsClient.mjs` 與 `package.json` 之 `main`(`dist/w-converws-server.umd.js`)不變.1.x 之 `src/mergeSplitData.mjs`、`src/sendSplitData.mjs`、`src/genEeEmit.mjs` 已移除(核心取代).
 - **盤點**:`git ls-files src`(恰 3 檔);`git grep -n "^export" -- src/WConverwsServer.mjs src/WConverwsClient.mjs` → 各恰一行 `export default`;`git grep -nE "encodeEnvelope|decodeEnvelope|createAssembler|sendChunks|authSecrets" -- src` → 0 筆(核心邏輯不得於本套件重寫;`splitBytes` 同).
 - **測試**:`test/unit-entry.test.mjs`(含識別字掃描之盲點自測).
 
@@ -139,8 +139,8 @@
 | 用戶端 `close()`(1000) | `'closed'` | `'closed'` | `'closed'` | 否 | 無 |
 
 - **規則**:`4001` → `cs.onDisconnect({ reason:'disconnected by server', code:'disconnected by server' })` 後 `afterDisconnect`(依退避重連);其他非表內之傳輸中斷 → `cs.onDisconnect({ reason:'disconnected', code:'disconnected' })`(僅在已 `onConnect` 者:`opened`)後 `afterDisconnect('disconnected')`;`afterDisconnect` 於 `reconnection` 為 `true` 且 `attemptsUsed < reconnectionAttempts` 時以 `calcDelay` 排定重連(**計時器先登記、再發 `reconnect-schedule` 觀察事件**:觀察回調內同步 `close()` 者方清得到它),否則 `terminal`(`disconnected`,發一次 `error`;不分該次中斷之原因,含 4001).握手逾時、心跳逾時、hello 送不出:`failAttempt`(結束該連線並丟棄其後事件,`cs.onDisconnect`,再 `afterDisconnect`).落定仍由核心做,轉接層不另寫落定邏輯.
-- **補正 7**:不會再重連者於傳輸中斷時即為終止:發一次 `error('disconnected')` 並 `cs.shutdown('disconnected')`(同 `w-conversi` 帳本 T4).
-- **與 `w-conversi` 之差異(傳輸專屬)**:`wo.close()` 用 `cs.close()`(`'closed'`,關閉碼 1000),其後之呼叫 reject `'closed'`;`w-conversi` 為 `shutdown('disconnected')`.見報告〈需裁示〉.
+- **補正 7**:不會再重連者於傳輸中斷時即為終止:發一次 `error('disconnected')` 並 `cs.shutdown('disconnected')`(同 `w-conver-socketio` 帳本 T4).
+- **與 `w-conver-socketio` 之差異(傳輸專屬)**:`wo.close()` 用 `cs.close()`(`'closed'`,關閉碼 1000),其後之呼叫 reject `'closed'`;`w-conver-socketio` 為 `shutdown('disconnected')`.見報告〈需裁示〉.
 - **盤點**:`git grep -n "afterDisconnect\|failAttempt\|terminal(\|onDenied\|shutdown(" -- src/WConverwsClient.mjs`.
 - **測試**:`test/api-connection.test.mjs`「中斷情形: 在途、排隊、其後新呼叫之落定值與是否重連(T4)」、`test/api-wiring.test.mjs`、`test/api-auth.test.mjs`.
 
@@ -169,7 +169,7 @@
 
 ## 〈上限與資源〉
 
-- **規則**:單一 ws 框上限 `chunkBytes + 128`(〈線上格式〉);`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`maxPendingBytesTotal`、`maxInflightPerConn`、`window`、`ackTimeoutMs`、`partialTtlMs` 之預設與範圍依核心(與 `w-conversi` 相同);1.x 之 `maxPending`、`maxPayload` 已移除(給了值即同步拋錯,訊息同 `readSessionOpt` 對已移除鍵之寫法:`invalid opt.<鍵>: removed, use opt.<新鍵>`).兩端 hello 之 `chunkBytes` 取較小者(核心).未完成握手之連線以 `ackTimeoutMs` 為限(核心 `hello-timeout`);`stop()` 以 `STOP_DRAIN_MS`(2 秒)為排乾上限.
+- **規則**:單一 ws 框上限 `chunkBytes + 128`(〈線上格式〉);`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`maxPendingBytesTotal`、`maxInflightPerConn`、`window`、`ackTimeoutMs`、`partialTtlMs` 之預設與範圍依核心(與 `w-conver-socketio` 相同);1.x 之 `maxPending`、`maxPayload` 已移除(給了值即同步拋錯,訊息同 `readSessionOpt` 對已移除鍵之寫法:`invalid opt.<鍵>: removed, use opt.<新鍵>`).兩端 hello 之 `chunkBytes` 取較小者(核心).未完成握手之連線以 `ackTimeoutMs` 為限(核心 `hello-timeout`);`stop()` 以 `STOP_DRAIN_MS`(2 秒)為排乾上限.
 - **盤點**:`git grep -n "MAX_FRAME_EXTRA\|STOP_DRAIN_MS\|CLOSE_GRACE_MS\|maxPayload" -- src`.
 - **測試**:`test/api-large.test.mjs`、`test/api-protocol-malformed.test.mjs`「超過maxPayload」、`test/unit-opt.test.mjs`(預設值、已移除之鍵).
 
@@ -218,7 +218,7 @@
 
 ## 〈建置〉(T9)
 
-- **規則**:`toolg/gDistRollup.mjs` 以 `src/W*.mjs` 各為一個建置入口,每個入口之匯出只用一種形式(`umd` 之入口同時有 default 與具名匯出即建置失敗,且 `module.exports` 變成物件而非建構子).兩個建構子入口只有 `default` 匯出.`w-convercr`、`w-websocket-client`、`wsemi` 由 rollup 打包進 UMD;`external`/`globals` 為 `ws`、`http`(伺服端,Node 內建與傳輸之依賴;`http` 為本次新增,原 1.x 無);瀏覽器版用戶端不載入 `http`/`ws`(`w-websocket-client` 以環境判定走原生 `WebSocket`).`dist/` 於發布時自動產製,本地以 `node toolg/gDistRollup.mjs` 重建供測試.
+- **規則**:`toolg/gDistRollup.mjs` 以 `src/W*.mjs` 各為一個建置入口,每個入口之匯出只用一種形式(`umd` 之入口同時有 default 與具名匯出即建置失敗,且 `module.exports` 變成物件而非建構子).兩個建構子入口只有 `default` 匯出.`w-conver-core`、`w-websocket-client`、`wsemi` 由 rollup 打包進 UMD;`external`/`globals` 為 `ws`、`http`(伺服端,Node 內建與傳輸之依賴;`http` 為本次新增,原 1.x 無);瀏覽器版用戶端不載入 `http`/`ws`(`w-websocket-client` 以環境判定走原生 `WebSocket`).`dist/` 於發布時自動產製,本地以 `node toolg/gDistRollup.mjs` 重建供測試.
 - **盤點**:`git grep -n "^export" -- src/WConverwsServer.mjs src/WConverwsClient.mjs`;`git grep -n "external\|globals" -- toolg/gDistRollup.mjs`.
 - **測試**:`test/unit-entry.test.mjs`、`test/api-dist.test.mjs`(載入 `dist` 之 UMD 並往返);建置到暫存夾後伺服端與瀏覽器端 UMD 各往返一次(見 state.md 之驗證紀錄).
 
@@ -243,4 +243,4 @@
 
 ## 破壞性變更紀錄
 
-- 2026-12-15:協定 2(與 1.x 不互通):二進位框＋ack;協定與會期核心改用 `w-convercr`;`host` 預設 `127.0.0.1`;`token`(網址)→ `getToken`(hello 之 `authorization`);`strSplitLength`、`maxPending`、`maxPayload` 移除並於建構時同步拋錯;事件與方法之新對應見 README〈Breaking changes〉〈Upgrade Notes〉.
+- 2026-12-15:協定 2(與 1.x 不互通):二進位框＋ack;協定與會期核心改用 `w-conver-core`;`host` 預設 `127.0.0.1`;`token`(網址)→ `getToken`(hello 之 `authorization`);`strSplitLength`、`maxPending`、`maxPayload` 移除並於建構時同步拋錯;事件與方法之新對應見 README〈Breaking changes〉〈Upgrade Notes〉.

@@ -1,7 +1,7 @@
 import assert from 'assert'
 import { startServer, newClient, openClient, createTracker } from './tools/harness.mjs'
 import { wireClient, startFake } from './tools/peer.mjs'
-import { encodeEnvelope } from 'w-convercr/src/WConvercr.mjs'
+import { encodeEnvelope } from 'w-conver-core/src/WConvercr.mjs'
 
 
 //大訊息與切片(規則帳本〈上限與資源〉〈線上格式〉): 片界±1、兩端chunkBytes不同、maxMessageBytes±1、代理對跨片、同連線多個大訊息交錯、不協商permessage-deflate.

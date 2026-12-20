@@ -1,10 +1,10 @@
 {
-  "name": "w-converws",
-  "version": "1.0.123",
+  "name": "w-conver-ws",
+  "version": "1.0.124",
   "description": "以WebSocket提供前後端函數執行、廣播與交付之通訊器",
   "main": "dist/w-converws-server.umd.js",
   "dependencies": {
-    "w-convercr": "^1.0.6",
+    "w-conver-core": "^1.0.7",
     "w-websocket-client": "^1.0.118",
     "ws": "^8.23.2",
     "wsemi": "^1.9.119"
@@ -18,7 +18,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yuda-lyu/w-converws.git"
+    "url": "git+https://github.com/yuda-lyu/w-conver-ws.git"
   },
   "keywords": [
     "package",

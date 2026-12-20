@@ -291,15 +291,15 @@ describe('unit-opt', function() {
                 assert.ok(!w.includes('-7'), w)
             }
             let expected = [
-                '[w-converws server] invalid opt.port: must be an integer from 0 to 65535, using default 8080',
-                `[w-converws server] invalid opt.host: must be a non-empty string, using default '127.0.0.1'`,
-                '[w-converws server] invalid opt.heartbeatMs: must be an integer: 0 (disabled) or from 1000 to 600000, using default 30000',
-                `[w-converws client] invalid opt.url: must be a ws: or wss: URL string, using default 'ws://localhost:8080'`,
-                '[w-converws client] invalid opt.reconnection: must be a boolean, using default true',
-                '[w-converws client] invalid opt.reconnectionAttempts: must be a non-negative integer or Infinity, using default Infinity',
-                '[w-converws client] invalid opt.reconnectionDelay: must be an integer from 100 to 2147483647, using default 1000',
-                '[w-converws client] invalid opt.reconnectionDelayMax: must be an integer from reconnectionDelay to 2147483647, using default 5000',
-                '[w-converws client] invalid opt.randomizationFactor: must be a number from 0 to 1, using default 0.5',
+                '[w-conver-ws server] invalid opt.port: must be an integer from 0 to 65535, using default 8080',
+                `[w-conver-ws server] invalid opt.host: must be a non-empty string, using default '127.0.0.1'`,
+                '[w-conver-ws server] invalid opt.heartbeatMs: must be an integer: 0 (disabled) or from 1000 to 600000, using default 30000',
+                `[w-conver-ws client] invalid opt.url: must be a ws: or wss: URL string, using default 'ws://localhost:8080'`,
+                '[w-conver-ws client] invalid opt.reconnection: must be a boolean, using default true',
+                '[w-conver-ws client] invalid opt.reconnectionAttempts: must be a non-negative integer or Infinity, using default Infinity',
+                '[w-conver-ws client] invalid opt.reconnectionDelay: must be an integer from 100 to 2147483647, using default 1000',
+                '[w-conver-ws client] invalid opt.reconnectionDelayMax: must be an integer from reconnectionDelay to 2147483647, using default 5000',
+                '[w-conver-ws client] invalid opt.randomizationFactor: must be a number from 0 to 1, using default 0.5',
             ]
             for (let e of expected) {
                 assert.ok(warns.includes(e), `缺警告: ${e}\n實得:\n${warns.join('\n')}`)

@@ -1,12 +1,12 @@
-# w-converws 狀態
+# w-conver-ws 狀態
 
-> 現況(2026-12-15,已改為「ws 轉接層＋共用核心 `w-convercr`(≥ 1.0.2)」,協定 2,與 1.x 不互通).藍圖見 `sgud/rule/rulebook.md`(〈核心與傳輸之界線〉、T1～T9;1.x 之 S1～S8、R1～R10 已移除,新協定下之對照見該檔〈1.x 案之對照〉).同形之範例為 `w-conversi`.
+> 現況(2026-12-15,已改為「ws 轉接層＋共用核心 `w-conver-core`(≥ 1.0.2)」,協定 2,與 1.x 不互通).藍圖見 `sgud/rule/rulebook.md`(〈核心與傳輸之界線〉、T1～T9;1.x 之 S1～S8、R1～R10 已移除,新協定下之對照見該檔〈1.x 案之對照〉).同形之範例為 `w-conver-socketio`.
 
 ## 現況
 
 | 功能 | 狀態 | 規則 | 測試 |
 |---|---|---|---|
-| 核心(封套、分片、組裝、預算、握手、請求與回覆、推送、取消、逾時、資源上限、違規處置、監聽者隔離、診斷遮罩、序列化) | 由 `w-convercr` 負責(本套件不提供轉出;`src/mergeSplitData.mjs`、`src/sendSplitData.mjs`、`src/genEeEmit.mjs` 已刪) | 核心 R-CR-xx | 核心之 `test/`;本套件以 `api-*` 與 `api-wiring` 經真實 ws 驗接線 |
+| 核心(封套、分片、組裝、預算、握手、請求與回覆、推送、取消、逾時、資源上限、違規處置、監聽者隔離、診斷遮罩、序列化) | 由 `w-conver-core` 負責(本套件不提供轉出;`src/mergeSplitData.mjs`、`src/sendSplitData.mjs`、`src/genEeEmit.mjs` 已刪) | 核心 R-CR-xx | 核心之 `test/`;本套件以 `api-*` 與 `api-wiring` 經真實 ws 驗接線 |
 | 線上格式(三種二進位框:資料片、ack、控制框;兩端共用 `src/frame.mjs`) | 完成 | 〈線上格式〉 | `test/unit-frame.test.mjs`(手算之位元組向量)、`api-large`、`api-ack` |
 | 關閉碼表(1000、4001、4002、4003、4004,表外固定 4000)與用戶端之處置 | 完成 | 〈關閉碼〉 | `test/unit-frame.test.mjs`、`test/api-connection.test.mjs`(矩陣每一列) |
 | 轉接層:伺服端(自建 `http` 伺服器＋`ws` 升級、426、`ss.attach`、框 → 核心入口、`conn.sendChunk/sendControl/close/terminate`、心跳、`stop`) | 完成 | T1、T2、T7 | `test/api-wiring`、`api-lifecycle`、`api-connection`、`api-auth` |
@@ -25,16 +25,16 @@
 | 瀏覽器分支(`w-websocket-client` 原生 `WebSocket`、`binaryType='arraybuffer'`) | 完成(以 Node 內建 `WebSocket` 於子行程驗,未開真瀏覽器) | 〈用戶端傳輸〉 | `test/api-browser-path.test.mjs` |
 | opt 讀取(`readSessionOpt` 後讀傳輸專屬鍵;`strSplitLength`、`token`、`maxPending`、`maxPayload` 已移除而同步拋錯) | 完成 | T8 | `test/unit-opt.test.mjs` |
 | 建置入口匯出形式單一(Server／Client 只有 `default`);`dist/` 兩個 UMD 可載入並往返 | 完成;`toolg/gDistRollup.mjs` 之 `external`/`globals` 增 `http` | 〈進入檔〉、〈建置〉 | `test/unit-entry.test.mjs`、`test/api-dist.test.mjs` |
-| README(定位、與 `w-conversi` 之差別、API、身分驗證責任、失敗通道、重連與關閉碼、線上格式、上限與資源、值之往返、Breaking changes、Upgrade Notes〈1.x → 2 對照表〉)、JSDoc、`srv.mjs`/`scla.mjs`/`web.html` | 完成 | — | — |
+| README(定位、與 `w-conver-socketio` 之差別、API、身分驗證責任、失敗通道、重連與關閉碼、線上格式、上限與資源、值之往返、Breaking changes、Upgrade Notes〈1.x → 2 對照表〉)、JSDoc、`srv.mjs`/`scla.mjs`/`web.html` | 完成 | — | — |
 
-測試:`test/` 18 個測試檔(`test/tools/` 為輔助),`npm test`(平行)396 passing、0 failing(2026-12-16;核心 `w-convercr` 1.0.2).
+測試:`test/` 18 個測試檔(`test/tools/` 為輔助),`npm test`(平行)396 passing、0 failing(2026-12-16;核心 `w-conver-core` 1.0.2).
 
 ## 驗證紀錄(2026-12-15)
 
 - 外審(`sol`,`gpt-6.2-sol` high,唯讀,中性化之審查副本):提出 22 條,屬實並已處置者見下列;不採納者(監聽者於 `error` 內 `close()` 之終態、ws 層超長框 1009 不進核心、1.x 伺服端 `token`)與須他套件配合者(核心之 `getAuthorization` 失敗通知先後、版號)列於回饋與交付報告〈需裁示〉.
   - 已修(`src/`):`terminate` 之重連與終止延至微任務(核心先完成本次斷線)、`reconnect-schedule` 之計時器先於觀察事件登記、用戶端心跳自建立計時器起算、hello 之 `heartbeatMs` 無效計一次違規、4001 且不會重連者依補正 7 終止、`stop()` 排乾含後到之連線、`decodeFrame` 拒收空碼或非 ASCII 之拒收 ack、`encodeAck` 非 ASCII 改固定詞彙、`encodeControl` 驗形狀、用戶端 `url` 含 `#` 取預設.
   - 已補測試/文件/示範:見 `test/api-connection`(ack 逾時兩案、4001 不重連、`close()` 於觀察回調內、心跳 8 案)、`test/api-lifecycle`(同一 Promise、排乾含後到者、升級進行中 `close()`)、`unit-frame`、`unit-opt`;README、JSDoc、`scla.mjs`、`web.html`.
-- 一次性互通實測(`w-converws@1.0.117` ↔ 本版,迴環):兩端不崩潰、錯誤明確、退避生效;見交付報告.
+- 一次性互通實測(`w-conver-ws@1.0.117` ↔ 本版,迴環):兩端不崩潰、錯誤明確、退避生效;見交付報告.
 - `dist/` 兩個 UMD 以 CJS 載入、Node 端與假瀏覽器分支(原生 `WebSocket`)各完成往返;`srv.mjs`＋`scla.mjs` 實跑;`web.html` 內嵌腳本以 Node 模擬驗(未開真瀏覽器).
 - 機械變異(`mutcheck`,2026-12-16,改動行 1675 個取樣 36):首輪殺 20、存活 16;補 8 案、改寫 1 案(`unit-opt` 警告逐字〔改寫〕、`unit-frame` ASCII 界線、`api-diag` 終止之診斷輸出兩案、`api-connection` 送出失敗、核心主動關閉之記帳、第 3 次違規三案、`api-lifecycle` `stop()` 等監聽與等關閉兩案)後重跑 10 項皆殺;其餘 6 項(`isWsUrl` 之 `#` 界線、`sendFrame` 之守門 `throw`、`onMessage` 外層 `catch`、`onHello` 之旗標組合、`hbOk` 之 `>= 1000`、`decodeFrame` 之 `n < 6`)為等價,證據(對拍、哨兵)見交付報告 §7.
 
@@ -43,17 +43,17 @@
 - 外審所列 8 條逐條讀碼確認:6 條屬實而修(伺服端連線關閉監聽先掛、`stop()` 分步捕捉、`http` 請求捕捉、核心呼叫之總捕捉、伺服端接 ws `ping`、README 四處文件),`heartbeatMs` 缺省以程式為準改文件,同時連線數上限不改程式(見〈已知限制〉).
 - 機械變異(`mutcheck`,本輪改動行 167 個):首輪伺服端 101 個殺 58、存活 18、逾時 25,用戶端 66 個殺 57、存活 9;補案後伺服端殺 96、用戶端殺 59,其餘 12 個皆等價(探測、哨兵證據見交付報告).
 
-## 對外介面(協定 2,與 `w-conversi` 同名同義者逐一相同)
+## 對外介面(協定 2,與 `w-conver-socketio` 同名同義者逐一相同)
 
 - `WConverwsServer(opt)`:`port`(預設 8080,0 為系統配發,實際埠經 `funLog('listening', { port, host })`)、`host`(預設 `'127.0.0.1'`)、`heartbeatMs`、`verifyConn`、`chunkBytes`、`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`maxPendingBytesTotal`、`maxInflightPerConn`、`window`、`ackTimeoutMs`、`partialTtlMs`、`onTrace`、`funLog`、`logDetail`、`debug`;成員 `ready`、`stop()`、`pushAll()`、`pushTo()`;事件 `execute`、`clientPush`、`connChange`、`error`.
 - `WConverwsClient(opt)`:`url`(預設 `ws://localhost:8080`)、`getToken`、`tokenType`、`reconnection`、`reconnectionAttempts`、`reconnectionDelay`、`reconnectionDelayMax`、`randomizationFactor`、`chunkBytes`、`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`window`、`ackTimeoutMs`、`partialTtlMs`、`timeout`、`onTrace`、`funLog`、`logDetail`、`debug`;成員 `execute()`、`push()`、`close()`;事件 `connOpen`、`connClose`、`connReconnect`、`serverPush`、`error`.
-- 核心:`w-convercr/src/WConvercr.mjs`(本套件不提供轉出).
+- 核心:`w-conver-core/src/WConvercr.mjs`(本套件不提供轉出).
 
 ## 已知限制與待辦
 
 - 與 1.x 不互通(1.x 用戶端連本版伺服器:文字框計違規,3 次後以 4003 關閉;1.x 用戶端不認關閉碼,以其固定 1 秒間隔重連,其 `execute` 不落定;本版用戶端連 1.x 伺服器:1.x 伺服器回 `'invalid packet'` 並關閉,本版用戶端 `connClose('disconnected')` 後依退避重連,`execute` 逾時 reject).
 - 伺服器停止(4001)而用戶端不會再重連(`reconnection:false`、次數耗盡)時,依補正 7 之字面為終止:核心之 `error('disconnected by server')` 之後轉接層再發一次 `error('disconnected')` 並永久關閉(主控裁定維持).
-- 用戶端 `wo.close()` 用 `cs.close()`(`'closed'`、關閉碼 1000),與 `w-conversi` 之 `shutdown('disconnected')` 不同(傳輸專屬之關閉碼語意,主控裁定維持).
+- 用戶端 `wo.close()` 用 `cs.close()`(`'closed'`、關閉碼 1000),與 `w-conver-socketio` 之 `shutdown('disconnected')` 不同(傳輸專屬之關閉碼語意,主控裁定維持).
 - ws 層框錯誤(`WS_ERR_*`)兩端不對稱:伺服端發一次 `error('protocol error')`,用戶端依退避重連而不發 `error`(主控裁定維持;README〈重連與關閉碼〉已寫明).
 - 關閉碼 4000(表外原因)於現行核心不可由線上觀察,以單元測試釘住.
 - 伺服器 `stop()` 時尚在握手(排隊)之用戶端不知停止,持續重試至自身逾時.
@@ -62,5 +62,5 @@
 - 伺服端同時連線數沒有上限(README〈限制〉已寫明;主控另案於核心統一處理,三個轉接層皆同).
 - 瀏覽器端無法於接收時限制單框大小(原生 `WebSocket` 先緩衝整框).
 - 瀏覽器分支未以真瀏覽器驗(以 Node 內建 `WebSocket` 模擬);不檢查升級請求之 `Origin`.
-- 無 `address()` 之公開方法(實際埠經 `funLog('listening', …)` 取得,與 `w-conversi` 同).
+- 無 `address()` 之公開方法(實際埠經 `funLog('listening', …)` 取得,與 `w-conver-socketio` 同).
 - `docs/` 內為舊產物(隨發布流程重產,本輪未動).

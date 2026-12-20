@@ -1,6 +1,6 @@
-//測試專用之核心替身(接縫): 轉出w-convercr之會期建構, 回傳物件之每個函數可依fault()之設定改為同步拋錯, 用以驗證轉接層對「核心入口非預期拋錯」之處置.
+//測試專用之核心替身(接縫): 轉出w-conver-core之會期建構, 回傳物件之每個函數可依fault()之設定改為同步拋錯, 用以驗證轉接層對「核心入口非預期拋錯」之處置.
 //只由faultLoad.mjs以模組解析掛鉤換給帶'?wcvfault'之src模組, 不影響其他測試與src之公開行為
-import { readSessionOpt, createServerSession as realServer, createClientSession as realClient } from 'w-convercr/src/WConvercr.mjs'
+import { readSessionOpt, createServerSession as realServer, createClientSession as realClient } from 'w-conver-core/src/WConvercr.mjs'
 
 
 //faults, 名稱 → { left: 尚可拋錯次數, hits: 已拋錯次數 }
@@ -47,7 +47,7 @@ function wrap(prefix, obj) {
 }
 
 
-//createServerSession, 同w-convercr, 另包ss各函數(ss.<名>)與attach回傳之處理器(h.<名>)
+//createServerSession, 同w-conver-core, 另包ss各函數(ss.<名>)與attach回傳之處理器(h.<名>)
 function createServerSession(o) {
     let ss = realServer(o)
     let w = wrap('ss', ss)
@@ -59,7 +59,7 @@ function createServerSession(o) {
 }
 
 
-//createClientSession, 同w-convercr, 另包cs各函數(cs.<名>)
+//createClientSession, 同w-conver-core, 另包cs各函數(cs.<名>)
 function createClientSession(o) {
     return wrap('cs', realClient(o))
 }

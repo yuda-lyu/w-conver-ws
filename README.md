@@ -1,29 +1,29 @@
-# w-converws
+# w-conver-ws
 An operator for websocket in nodejs and browser.
 
 ![language](https://img.shields.io/badge/language-JavaScript-orange.svg) 
-[![npm version](http://img.shields.io/npm/v/w-converws.svg?style=flat)](https://npmjs.org/package/w-converws) 
-[![license](https://img.shields.io/npm/l/w-converws.svg?style=flat)](https://npmjs.org/package/w-converws) 
-[![npm download](https://img.shields.io/npm/dt/w-converws.svg)](https://npmjs.org/package/w-converws) 
-[![npm download](https://img.shields.io/npm/dm/w-converws.svg)](https://npmjs.org/package/w-converws) 
-[![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-converws.svg)](https://www.jsdelivr.com/package/npm/w-converws)
+[![npm version](http://img.shields.io/npm/v/w-conver-ws.svg?style=flat)](https://npmjs.org/package/w-conver-ws) 
+[![license](https://img.shields.io/npm/l/w-conver-ws.svg?style=flat)](https://npmjs.org/package/w-conver-ws) 
+[![npm download](https://img.shields.io/npm/dt/w-conver-ws.svg)](https://npmjs.org/package/w-conver-ws) 
+[![npm download](https://img.shields.io/npm/dm/w-conver-ws.svg)](https://npmjs.org/package/w-conver-ws) 
+[![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-conver-ws.svg)](https://www.jsdelivr.com/package/npm/w-conver-ws)
 
 ## 定位
 以WebSocket提供前後端函數執行、廣播與交付之通訊器
 
-本套件為**WebSocket轉接層**:只負責傳輸(`http`伺服器與`ws`升級、原生WebSocket、重連與退避、心跳、握手期限、關閉碼、線上格式、握手時之`verifyConn`呼叫與停止時之拆除).協定與會期核心(封套、分片與組裝、握手協商、請求與回覆、推送、取消、逾時、資源上限、違規處置、監聽者隔離、診斷遮罩)由共用套件[`w-convercr`](https://github.com/yuda-lyu/w-convercr)負責,本套件不含第二份實作;換用其他傳輸(如`w-conversi`)者共用同一個核心.
+本套件為**WebSocket轉接層**:只負責傳輸(`http`伺服器與`ws`升級、原生WebSocket、重連與退避、心跳、握手期限、關閉碼、線上格式、握手時之`verifyConn`呼叫與停止時之拆除).協定與會期核心(封套、分片與組裝、握手協商、請求與回覆、推送、取消、逾時、資源上限、違規處置、監聽者隔離、診斷遮罩)由共用套件[`w-conver-core`](https://github.com/yuda-lyu/w-conver-core)負責,本套件不含第二份實作;換用其他傳輸(如`w-conver-socketio`)者共用同一個核心.
 
-與`w-conversi`(socket.io轉接層)之介面與協定2相同:兩者之`execute`、`push`、`pushAll`、`pushTo`、事件、失敗詞彙、`verifyConn`、上限與預設值同名同義,只有傳輸專屬之部分不同(見下表).
+與`w-conver-socketio`(socket.io轉接層)之介面與協定2相同:兩者之`execute`、`push`、`pushAll`、`pushTo`、事件、失敗詞彙、`verifyConn`、上限與預設值同名同義,只有傳輸專屬之部分不同(見下表).
 
 ## 何時用 / 不適用
 - 適用:瀏覽器或Node.js前端以原生WebSocket呼叫Node.js伺服端函數(`execute`),並接收伺服端之推送(`pushAll`、`pushTo`)
 - 適用:斷線時由用戶端依退避自動重連;伺服器重啟後自動恢復
-- 與`w-conversi`之選用:網路環境可能擋WebSocket、需要長輪詢退路者用`w-conversi`;不需要socket.io層(不想多一層套件與其握手)、只要原生WebSocket者用本套件.兩者之應用層程式(`execute`、`push`、`pushAll`、`pushTo`之寫法與失敗處理)可共用
-- 不適用:瀏覽器端要把通訊放進Web Worker請用`w-converws-client-webworker`;大檔上傳下載請用`w-converhp`;只需把伺服端函數映射到前端呼叫,可用`w-comor-websocket`
+- 與`w-conver-socketio`之選用:網路環境可能擋WebSocket、需要長輪詢退路者用`w-conver-socketio`;不需要socket.io層(不想多一層套件與其握手)、只要原生WebSocket者用本套件.兩者之應用層程式(`execute`、`push`、`pushAll`、`pushTo`之寫法與失敗處理)可共用
+- 不適用:瀏覽器端要把通訊放進Web Worker請用`w-conver-ws-client-webworker`;大檔上傳下載請用`w-conver-hapi`;只需把伺服端函數映射到前端呼叫,可用`w-comor-websocket`
 - 不適用:本套件不驗證token,身分驗證由使用方之`verifyConn`完整負責(見〈身分驗證責任〉)
 
-### 與`w-conversi`之差異(傳輸專屬)
-| 項目 | `w-converws` | `w-conversi` |
+### 與`w-conver-socketio`之差異(傳輸專屬)
+| 項目 | `w-conver-ws` | `w-conver-socketio` |
 | --- | --- | --- |
 | 傳輸 | 原生WebSocket(伺服端`http`＋`ws`,瀏覽器原生) | socket.io(Hapi,含長輪詢退路) |
 | 網址 | `ws://`、`wss://`;預設`ws://localhost:8080` | `http://`、`https://` |
@@ -45,23 +45,23 @@ An operator for websocket in nodejs and browser.
 <!-- wpt:api:end -->
 
 ## Parts
-`w-converws` includes 2 parts: 
-* `w-converws-server`: for nodejs server(`src/WConverwsServer.mjs`)
-* `w-converws-client`: for nodejs(`src/WConverwsClient.mjs`) and browser(`dist/w-converws-client.umd.js`) client
+`w-conver-ws` includes 2 parts: 
+* `w-conver-ws-server`: for nodejs server(`src/WConverwsServer.mjs`)
+* `w-conver-ws-client`: for nodejs(`src/WConverwsClient.mjs`) and browser(`dist/w-converws-client.umd.js`) client
 
-The transport-agnostic core of protocol 2(serialize, chunk, assemble, windowed send, sessions) is provided by `w-convercr`(`import { … } from 'w-convercr/src/WConvercr.mjs'`); `w-converws` does not export it.
+The transport-agnostic core of protocol 2(serialize, chunk, assemble, windowed send, sessions) is provided by `w-conver-core`(`import { … } from 'w-conver-core/src/WConvercr.mjs'`); `w-conver-ws` does not export it.
 
 ## Installation
 
 ### Using npm(ES6 module):
 ```alias
-npm i w-converws
+npm i w-conver-ws
 ```
 
-#### Example for w-converws-server:
-> **Link:** [[dev source code](https://github.com/yuda-lyu/w-converws/blob/master/srv.mjs)]
+#### Example for w-conver-ws-server:
+> **Link:** [[dev source code](https://github.com/yuda-lyu/w-conver-ws/blob/master/srv.mjs)]
 ```alias
-import WConverwsServer from 'w-converws/src/WConverwsServer.mjs'
+import WConverwsServer from 'w-conver-ws/src/WConverwsServer.mjs'
 
 let wo = new WConverwsServer({
     port: 8080, //預設只綁定 127.0.0.1; 需對外服務者明給 host: '0.0.0.0'
@@ -96,10 +96,10 @@ let r = await wo.pushAll({ text: 'server push hi', data: new Uint8Array([66, 97,
 await wo.stop()
 ```
 
-#### Example for w-converws-client:
-> **Link:** [[dev source code](https://github.com/yuda-lyu/w-converws/blob/master/scla.mjs)]
+#### Example for w-conver-ws-client:
+> **Link:** [[dev source code](https://github.com/yuda-lyu/w-conver-ws/blob/master/scla.mjs)]
 ```alias
-import WConverwsClient from 'w-converws/src/WConverwsClient.mjs' //Node.js請用src版; dist之用戶端為瀏覽器版
+import WConverwsClient from 'w-conver-ws/src/WConverwsClient.mjs' //Node.js請用src版; dist之用戶端為瀏覽器版
 
 let wo = new WConverwsClient({
     url: 'ws://127.0.0.1:8080',
@@ -137,13 +137,13 @@ await wo.close()
 
 ### In a browser(UMD module):
 
-Add script for w-converws-client.
+Add script for w-conver-ws-client.
 ```alias
-<script src="https://yuda-lyu.github.io/w-converws/dist/w-converws-client.umd.js"></script>
+<script src="https://yuda-lyu.github.io/w-conver-ws/dist/w-converws-client.umd.js"></script>
 ```
 
-#### Example for w-converws-client:
-> **Link:** [[dev source code](https://github.com/yuda-lyu/w-converws/blob/master/web.html)]
+#### Example for w-conver-ws-client:
+> **Link:** [[dev source code](https://github.com/yuda-lyu/w-conver-ws/blob/master/web.html)]
 ```alias
 let WConverwsClient = window['w-converws-client']
 let wo = new WConverwsClient({
@@ -169,8 +169,8 @@ wo.execute('add', { p1: 1, p2: 2 })
 伺服端與Node.js用戶端寫在同一支程式(以系統配發之埠啟動, 埠由`funLog`之`'listening'`取得).Node.js用戶端請匯入`src`版:`dist`之用戶端為瀏覽器版.
 
 ```alias
-import WConverwsServer from 'w-converws/src/WConverwsServer.mjs'
-import WConverwsClient from 'w-converws/src/WConverwsClient.mjs'
+import WConverwsServer from 'w-conver-ws/src/WConverwsServer.mjs'
+import WConverwsClient from 'w-conver-ws/src/WConverwsClient.mjs'
 
 //伺服端
 let port = null
@@ -211,7 +211,7 @@ await wos.stop()
 - 診斷細節(`funLog`、`logDetail`)以該請求之token(`tokenType`之後至少4字元者)為秘密遮罩;`pm.reject`之值亦同.
 
 ### 失敗通道
-- 詞彙以`w-convercr`之`ERR_CODES`為準(`import { ERR_CODES } from 'w-convercr/src/WConvercr.mjs'`);reject值、`error`事件值與`connClose`之值皆屬其中,本套件不增列(例外:使用方自行給出之值——伺服器`pm.reject`之值[遮罩後]、`{ signal }`之`signal.reason`——原樣或遮罩後交給呼叫者,不屬固定詞彙).
+- 詞彙以`w-conver-core`之`ERR_CODES`為準(`import { ERR_CODES } from 'w-conver-core/src/WConvercr.mjs'`);reject值、`error`事件值與`connClose`之值皆屬其中,本套件不增列(例外:使用方自行給出之值——伺服器`pm.reject`之值[遮罩後]、`{ signal }`之`signal.reason`——原樣或遮罩後交給呼叫者,不屬固定詞彙).
 - 用戶端`execute`、`push`:成功resolve任何值(含`0`、`false`、`''`、`null`);失敗reject固定詞彙`'disconnected'`、`'disconnected by server'`、`'closed'`、`'timeout'`、`'permission denied'`、`'message too large'`、`'too many pending'`、`'server busy'`、`'partial expired'`、`'no handler'`、`'handler error'`、`'protocol error'`、`'protocol version mismatch'`、`'getToken failed'`、`'invalid …: …'`(參數無效),或伺服器`pm.reject`之值(遮罩後);以`{ signal }`中止者reject該`signal.reason`.
 - 斷線:傳輸中斷時,已送出任一片之`execute`、`push` reject `'disconnected'`(不於重連後補送),用戶端依退避自動重連;尚在等候握手(伺服器hello)之呼叫保留至重連後送出(各受自身`timeout`、`signal`約束).不會再重連者(`reconnection`為`false`,或重連次數耗盡)視為終止:排隊與其後之呼叫皆reject `'disconnected'`,用戶端發一次`error('disconnected')`,須另建用戶端.
 - 伺服器停止(`stop()`,關閉碼4001):已送出任一片之在途呼叫reject `'disconnected by server'`,用戶端發`error('disconnected by server')`、`connClose`之值為`'disconnected by server'`,**隨後仍依退避自動重連**;尚未送出者與其後之新呼叫排隊至重連後送出(伺服器於同一位址重啟後自動恢復,各受自身`timeout`、`signal`約束).不會再重連者(`reconnection:false`、重連次數耗盡)為終止:在途呼叫同樣reject `'disconnected by server'`,其後用戶端再發一次`error('disconnected')`並永久關閉(`connClose`仍為`'disconnected by server'`),排隊與其後之呼叫reject `'disconnected'`.握手被拒(4002)、協定錯誤(4003)、版本不合(4004)為永久關閉(見〈重連與關閉碼〉).
@@ -258,7 +258,7 @@ await wos.stop()
 - 無法解成合法訊框者(文字框、空框、未知種類、截斷之標頭、畸形或超長之控制框、未知`t`)各計一次違規,與核心之違規計數共用,累計3次以`4003`關閉(`ws`接收層之框錯誤不在此列,見〈重連與關閉碼〉).
 
 ### 上限與資源
-- 單一訊息、組裝中訊息數與位元組、請求名額、外送視窗等上限與惡意輸入之處置依核心,見`w-convercr`之README〈資源上限與惡意輸入〉;預設值與`w-conversi`相同(`chunkBytes` 512 KiB、`maxMessageBytes` 100 MiB[`chunkBytes`更大時取`chunkBytes`]、`maxPendingPerConn` 16、`maxInflightPerConn` 64、`window` 4、`ackTimeoutMs` 30秒、`partialTtlMs` 60秒).
+- 單一訊息、組裝中訊息數與位元組、請求名額、外送視窗等上限與惡意輸入之處置依核心,見`w-conver-core`之README〈資源上限與惡意輸入〉;預設值與`w-conver-socketio`相同(`chunkBytes` 512 KiB、`maxMessageBytes` 100 MiB[`chunkBytes`更大時取`chunkBytes`]、`maxPendingPerConn` 16、`maxInflightPerConn` 64、`window` 4、`ackTimeoutMs` 30秒、`partialTtlMs` 60秒).
 - 伺服器`maxInflightPerConn`(每連線,預設64):**請求名額**——`execute`自收到起占用一個名額,至其回覆之全部片段獲對端ack(或被取消、ack逾時、連線結束)才釋放,監聽者落定`pm`並不釋放;故慢速連線可能使新請求得`'too many pending'`(預期之背壓).**外送上限**——`pushAll`、`pushTo`於該連線之外送達此數時以`'server busy'`落定.
 - 兩端hello之`chunkBytes`須為16384～1048576,不合者`'protocol version mismatch'`;兩端取較小者.
 - 伺服端對未完成握手之連線以`ackTimeoutMs`為限,逾時關閉(`onTrace`:`hello-timeout`);`verifyConn`於期限後才回覆者(`verify-late`)不補進連線清單.
@@ -289,8 +289,8 @@ await wos.stop()
 | 10 | `broadcast`/`deliver`無回傳 | `pushAll`/`pushTo`/`push`回傳Promise |
 | 11 | 進度為數字百分比 | 進度為`{ prog, p, m }` |
 | 12 | `maxMessageBytes`以字串長度計且兼作ws之`maxPayload` | `maxMessageBytes`為單一訊息位元組上限;單一ws訊框上限由`chunkBytes + 128`推得 |
-| 13 | 內部模組`mergeSplitData`、`sendSplitData`、`genEeEmit` | 移除;核心由`w-convercr`提供 |
-| 14 | 依賴`lodash-es`等 | 依賴`w-convercr`、`w-websocket-client`、`ws`、`wsemi`(`dist`之伺服端UMD外部依賴`http`、`ws`) |
+| 13 | 內部模組`mergeSplitData`、`sendSplitData`、`genEeEmit` | 移除;核心由`w-conver-core`提供 |
+| 14 | 依賴`lodash-es`等 | 依賴`w-conver-core`、`w-websocket-client`、`ws`、`wsemi`(`dist`之伺服端UMD外部依賴`http`、`ws`) |
 
 ### Upgrade Notes
 - 自建伺服器預設只綁定`127.0.0.1`(只接受本機連線);**`host`預設改為`127.0.0.1`**,需對外服務者明給 `host: '0.0.0.0'`;用戶端預設網址仍為`ws://localhost:8080`(如本機之`localhost`解析為其他位址而連不上,請明給`ws://127.0.0.1:<port>`).
@@ -299,7 +299,7 @@ await wos.stop()
 - 握手被拒(`'permission denied'`)後用戶端永久關閉、不再自動重試;換權杖後須另建用戶端.
 - 伺服器`stop()`時用戶端**不永久關閉**,依退避重連,故伺服器於同一位址重啟後可自動恢復(`reconnection:false`或重連次數已耗盡者例外:視為終止,見〈失敗通道〉).
 - `connClose`之值為`ERR_CODES`詞彙(`'disconnected'`、`'disconnected by server'`、`'permission denied'`等);`pm.reject`之值與`signal.reason`不屬`ERR_CODES`(見〈失敗通道〉).
-- 核心之函數(`encodeEnvelope`、`createAssembler`、`sendChunks`、`ERR_CODES`等)請由`w-convercr/src/WConvercr.mjs`匯入;本套件之匯入路徑`w-converws/src/WConverwsServer.mjs`、`w-converws/src/WConverwsClient.mjs`與`main`不變.
+- 核心之函數(`encodeEnvelope`、`createAssembler`、`sendChunks`、`ERR_CODES`等)請由`w-conver-core/src/WConvercr.mjs`匯入;本套件之匯入路徑`w-conver-ws/src/WConverwsServer.mjs`、`w-conver-ws/src/WConverwsClient.mjs`與`main`不變.
 
 #### 1.x → 本版 對照表(opt、事件、方法;供下游改寫)
 
@@ -349,4 +349,4 @@ await wos.stop()
 | (無) | `close()` → Promise(恆resolve,冪等;其後之呼叫reject `'closed'`) |
 
 ## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-converws/WConverwsServer.html).
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-conver-ws/WConverwsServer.html).

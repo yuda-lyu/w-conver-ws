@@ -98,10 +98,10 @@ describe('unit-entry', function() {
         assert.deepStrictEqual(hits, [])
     })
 
-    it('package.json: main為dist之伺服端UMD, 依賴含w-convercr、w-websocket-client、ws、wsemi, 不含1.x專屬之依賴', function() {
+    it('package.json: main為dist之伺服端UMD, 依賴含w-conver-core、w-websocket-client、ws、wsemi, 不含1.x專屬之依賴', function() {
         let pkg = JSON.parse(fs.readFileSync(`${root}package.json`, 'utf8'))
         assert.strictEqual(pkg.main, 'dist/w-converws-server.umd.js')
-        for (let k of ['w-convercr', 'w-websocket-client', 'ws', 'wsemi']) {
+        for (let k of ['w-conver-core', 'w-websocket-client', 'ws', 'wsemi']) {
             assert.ok(pkg.dependencies[k], `缺依賴 ${k}`)
         }
     })

@@ -2,7 +2,7 @@ import assert from 'assert'
 import { startServer, newClient, waitConns, waitEvent, createTracker } from './tools/harness.mjs'
 import { wireClient, startFake } from './tools/peer.mjs'
 import { encodeAck } from '../src/frame.mjs'
-import { ACK_CODES, ERR_CODES } from 'w-convercr/src/WConvercr.mjs'
+import { ACK_CODES, ERR_CODES } from 'w-conver-core/src/WConvercr.mjs'
 
 
 //ack之處置(規則帳本〈線上格式〉〈失敗通道〉): 拒收碼之傳遞、遲到/重複/未知之ack、ack逾時.

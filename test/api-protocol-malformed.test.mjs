@@ -3,7 +3,7 @@ import { startServer, newClient, waitEvent, waitConns, createTracker } from './t
 import { wireClient, startFake, makeId } from './tools/peer.mjs'
 import { frame, rawClient, rawServer } from './tools/net.mjs'
 import { spawnChild } from './tools/child.mjs'
-import { encodeEnvelope, splitBytes } from 'w-convercr/src/WConvercr.mjs'
+import { encodeEnvelope, splitBytes } from 'w-conver-core/src/WConvercr.mjs'
 
 
 //畸形與敵意輸入(規則帳本〈遠端輸入〉、T3): 對端送出之任何位元組序列不得使行程結束、不得跨連線拼接、不得寫入原型; 協定違規由核心計數與處置.

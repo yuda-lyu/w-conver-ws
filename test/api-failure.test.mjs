@@ -1,6 +1,6 @@
 import assert from 'assert'
 import { startServer, newClient, openClient, waitEvent, createTracker } from './tools/harness.mjs'
-import { ERR_CODES } from 'w-convercr/src/WConvercr.mjs'
+import { ERR_CODES } from 'w-conver-core/src/WConvercr.mjs'
 
 
 //失敗通道(核心之固定詞彙, 轉接層不另作轉換; 規則帳本〈失敗通道〉): 無監聽者、監聽者失敗、不可序列化、中止、進度回調失敗、名額、未掛error監聽時存活.
