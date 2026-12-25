@@ -29,6 +29,8 @@
 
 測試:`test/` 18 個測試檔(`test/tools/` 為輔助),`npm test`(平行)396 passing、0 failing(2026-12-16;核心 `w-conver-core` 1.0.2).
 
+最近一次驗證:2026-12-26,`npm test` 400 passing、0 failing;程式未改,只升依賴:`ws` 8.23.4(該套件之安全修正)、`w-websocket-client` 1.0.121、`wsemi` 1.9.127.
+
 ## 驗證紀錄(2026-12-15)
 
 - 外審(`sol`,`gpt-6.2-sol` high,唯讀,中性化之審查副本):提出 22 條,屬實並已處置者見下列;不採納者(監聽者於 `error` 內 `close()` 之終態、ws 層超長框 1009 不進核心、1.x 伺服端 `token`)與須他套件配合者(核心之 `getAuthorization` 失敗通知先後、版號)列於回饋與交付報告〈需裁示〉.
