@@ -52,7 +52,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
 import genID from 'wsemi/src/genID.mjs'
-import { readSessionOpt, createServerSession } from 'w-conver-core/src/WConvercr.mjs'
+import { readSessionOpt, SESSION_OPT_KEYS, createServerSession } from 'w-conver-core/src/WConvercr.mjs'
 import { MAX_FRAME_EXTRA, closeCodeOf, toU8, encodeChunk, encodeAck, encodeControl, decodeFrame } from './frame.mjs'
 
 
@@ -77,6 +77,25 @@ let REMOVED = [
     ['maxPending', 'maxPendingPerConn'],
     ['maxPayload', 'chunkBytes'],
 ]
+
+
+//KNOWN, 本端宣告之全部鍵(會期共用鍵取自核心; 已移除之鍵給了值即拋錯, 故亦為已宣告); opt.debug為true時對其餘自有鍵警告
+let KNOWN = [
+    ...SESSION_OPT_KEYS.server,
+    'port', 'host', 'heartbeatMs',
+    ...REMOVED.map(([k]) => k),
+]
+
+
+//HEARTBEAT_DEF, HEARTBEAT_DESC, 心跳間隔之預設與有效範圍之說明
+let HEARTBEAT_DEF = 30000
+let HEARTBEAT_DESC = 'an integer: 0 (disabled) or from 1000 to 600000'
+
+
+//isHost, 非空白字串
+function isHost(v) {
+    return typeof v === 'string' &amp;&amp; v.trim() !== ''
+}
 
 
 //refTimer, 計時器不阻止行程結束(Node)
@@ -121,31 +140,34 @@ function onHttp(req, res) {
  * 解析伺服器之opt(供WConverwsServer與測試使用; 不改寫opt)
  *
  * 同一個讀取器先交w-conver-core之readSessionOpt(會期共用鍵), 再讀傳輸專屬之鍵(port、host、heartbeatMs), 每鍵只讀一次.
- * 同步throw只限: 已移除之鍵(strSplitLength、maxPending、maxPayload)給了值.
- * 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值); verifyConn給了而非函數者另列於errs(建構後以error事件通知).
+ * 同步throw只限(訊息不含值): opt給了而非一般物件; 已移除之鍵(strSplitLength、maxPending、maxPayload)給了值; port、host給了而無效(監聽之位址不得改為預設). undefined與null為未給, 讀取拋錯者視為給了而無效.
+ * 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值); verifyConn給了而非函數者另列於errs(建構後以error事件通知); opt.debug為true時另對未宣告之自有鍵警告(只列鍵名).
  *
  * @memberof WConverwsServer
  * @param {Object} [opt] 輸入設定物件
  * @returns {Object} 回傳解析結果
  */
 function parseOpt(opt) {
-    let rd = getOptReader(TAG, opt)
+    let rd = getOptReader(TAG, opt, { known: KNOWN })
 
     //會期共用鍵(含已移除之鍵strSplitLength與verifyConn)
     let po = readSessionOpt(rd, 'server')
 
-    //1.x之鍵(已移除)
+    //1.x之鍵(已移除); 讀取拋錯者亦為給了值
     for (let [k, use] of REMOVED) {
-        let v = rd.read(k)
-        if (v !== undefined &amp;&amp; v !== null) {
+        if (rd.status(k) !== 'absent') {
             throw new Error(`invalid opt.${k}: removed, use opt.${use}`)
         }
     }
 
-    //傳輸專屬鍵
-    let port = rd.int('port', 8080, { use: 'safe', min: 0, max: 65535 }, 'an integer from 0 to 65535')
-    let host = rd('host', '127.0.0.1', (v) => typeof v === 'string' &amp;&amp; v !== '', 'a non-empty string', `'127.0.0.1'`)
-    let heartbeatMs = rd('heartbeatMs', 30000, (v) => Number.isSafeInteger(v) &amp;&amp; (v === 0 || (v >= 1000 &amp;&amp; v &lt;= 600000)), 'an integer: 0 (disabled) or from 1000 to 600000', '30000')
+    //傳輸專屬鍵; port與host為監聽之位址: 給了而無效者不得改聽預設之位址
+    let port = rd.strictInt('port', 8080, { use: 'listenPort' }, 'an integer from 0 to 65535')
+    let host = rd.strict('host', '127.0.0.1', isHost, 'a non-blank string')
+    let heartbeatMs = rd.int('heartbeatMs', HEARTBEAT_DEF, { use: 'safe', min: 0, max: 600000 }, HEARTBEAT_DESC)
+    if (heartbeatMs > 0 &amp;&amp; heartbeatMs &lt; 1000) {
+        rd.warn('heartbeatMs', HEARTBEAT_DESC, String(HEARTBEAT_DEF)) //有效範圍不連續: 1～999同為無效
+        heartbeatMs = HEARTBEAT_DEF
+    }
 
     return {
         ...po,
@@ -170,10 +192,10 @@ function parseOpt(opt) {
  *
  * @class
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Integer} [opt.port=8080] 輸入伺服器之埠(0～65535整數或數字字串, 0為系統配發, 實際之埠見funLog之'listening'事件)，預設8080
- * @param {String} [opt.host='127.0.0.1'] 輸入綁定位址，預設'127.0.0.1'(只接受本機連線)，需對外服務者明給'0.0.0.0'
- * @param {Integer} [opt.heartbeatMs=30000] 輸入心跳間隔毫秒數(0為停用, 否則1000～600000)，預設30000；每個間隔對連線送ws ping，連續兩個完整間隔未收到該連線之任何訊框、ws ping或pong者強制中斷(間隔之相位與連線建立時刻無關, 故完全無聲之連線於建立後約2～3個間隔內被切斷)
- * @param {Function} [opt.verifyConn] 輸入身分驗證函數(sync或async)，以({ apiType, authorization, query, headers, address })呼叫，apiType為'connect'(握手)、'execute'或'push'(每則請求)，回傳(或resolve)嚴格等於true才放行；未給全部放行；給了而非函數時全部拒絕並發一則error
+ * @param {Integer} [opt.port=8080] 輸入伺服器之埠(0～65535整數或數字字串, 0為系統配發, 實際之埠見funLog之'listening'事件)，預設8080；給了而無效時同步拋錯
+ * @param {String} [opt.host='127.0.0.1'] 輸入綁定位址，預設'127.0.0.1'(只接受本機連線)，需對外服務者明給'0.0.0.0'；給了而非字串或為空白者同步拋錯
+ * @param {Integer} [opt.heartbeatMs=30000] 輸入心跳間隔毫秒數(0為停用, 否則1000～600000; 整數或數字字串)，預設30000；每個間隔對連線送ws ping，連續兩個完整間隔未收到該連線之任何訊框、ws ping或pong者強制中斷(間隔之相位與連線建立時刻無關, 故完全無聲之連線於建立後約2～3個間隔內被切斷)
+ * @param {Function} [opt.verifyConn] 輸入身分驗證函數(sync或async)，以({ apiType, authorization, query, headers, address })呼叫，apiType為'connect'(握手)、'execute'或'push'(每則請求)，回傳(或resolve)嚴格等於true才放行；未給全部放行；給了而非函數時全部拒絕並發一則error；query與headers為每次呼叫各一份之複本，於函數內改動不影響其後之呼叫
  * @param {Integer} [opt.chunkBytes=524288] 輸入每片位元組數(16384～1048576)，預設512KB；同時決定單一ws訊框之上限(chunkBytes + 128)
  * @param {Integer} [opt.maxMessageBytes=104857600] 輸入單一訊息位元組上限(≥chunkBytes)，預設max(104857600, chunkBytes)
  * @param {Integer} [opt.maxPendingPerConn=16] 輸入每連線組裝中訊息數上限(1～256)，預設16
@@ -186,7 +208,7 @@ function parseOpt(opt) {
  * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，e為凍結之{ type, ... }(wsemi getTrace之形狀)，type為核心之'send-chunk'、'ack'、'ack-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'reply-dropped'、'verify-late'、'hello-timeout'、'stop'，及本層之'heartbeat-tick'、'heartbeat-timeout'、'ws-error'、'stop-drain-timeout'，不含資料值
  * @param {Function} [opt.funLog] 輸入診斷輸出函數(label, safe, detail)=>{}(wsemi getDiag)，給予時診斷只交給它
  * @param {Boolean} [opt.logDetail=false] 輸入console是否輸出遮罩後之細節，預設false
- * @param {Boolean} [opt.debug=false] 輸入opt無效時是否警告(不含值)，預設false
+ * @param {Boolean} [opt.debug=false] 輸入opt無效或有未宣告之鍵時是否警告(不含值)，預設false
  * @returns {Object} 回傳通訊物件wo(evem)，具ready(Promise恆resolve布林值)、stop()、pushAll()、pushTo()，事件execute、clientPush、connChange、error
  * @example
  *
@@ -224,7 +246,7 @@ function parseOpt(opt) {
  */
 function WConverwsServer(opt) {
 
-    //po, 先於任何副作用解析(同步throw只限已移除之鍵)
+    //po, 先於任何副作用解析(同步throw之情形見parseOpt)
     let po = parseOpt(opt)
 
     //wo
@@ -281,7 +303,7 @@ function WConverwsServer(opt) {
         perMessageDeflate: false, //訊框為已分片之二進位, 壓縮只增加CPU與解壓放大之風險
     })
 
-    //stopping, 停止中(stop()同步設定, 其後之連線一律以4001關閉; 核心之stopSessions於stop本體內呼叫)
+    //stopping, 停止中(stop()同步設定, 其後之連線一律以4001關閉、推送一律拒; 核心之會期亦於stop()返回之前結束)
     let stopping = false
 
     //draining, 已送出4001而待其完成關閉交握之ws(含stop開始後才升級完成者); stop等到此集合清空或逾STOP_DRAIN_MS
@@ -639,7 +661,7 @@ function WConverwsServer(opt) {
      */
     wo.pushAll = function(data, cbProgress) {
         if (stopping) {
-            return Promise.reject('disconnected') //stop()同步設定stopping; 核心之stopSessions於微任務才生效, 同一同步堆疊內stop()之後之推送由此擋下
+            return Promise.reject('disconnected') //核心停止後亦拒; 此處不倚賴核心之停止成功(stopSessions非預期拋錯時會期仍在)
         }
         return ss.pushAll(data, cbProgress)
     }
@@ -664,7 +686,7 @@ function WConverwsServer(opt) {
     let stopPm = null
 
     /**
-     * 停止(恆resolve, 冪等): 其後之連線與推送一律拒 → 核心結束全部會期(在途與外送中者落定、組裝與計時器清空) → 以關閉碼4001關閉全部連線(含尚在握手者; 至多等2秒完成關閉交握, 逾時強制中斷) → 關閉http伺服器(埠隨即可再監聽)
+     * 停止(恆resolve, 冪等): 其後之連線與推送一律拒, 核心結束全部會期(在途與外送中者落定、組裝與計時器清空; 以上於stop()返回之前完成, 其後不再發connChange、execute、clientPush) → 以關閉碼4001關閉全部連線(含尚在握手者; 至多等2秒完成關閉交握, 逾時強制中斷) → 關閉http伺服器(埠隨即可再監聽)
      *
      * @memberof WConverwsServer
      * @function stop
@@ -675,9 +697,11 @@ function WConverwsServer(opt) {
             return stopPm
         }
         stopping = true
-        //本體延至微任務執行, 使stopPm先於任何觀察通知(含核心stopSessions之stop trace)賦值: 其中再呼叫stop()得同一Promise
+        //會期於返回之前同步結束(留待微任務者, 其間到達之驗證結果仍會公告連線或派發請求); 拆除傳輸之其餘步驟延至微任務,
+        //使stopPm先於任何觀察通知(含核心stopSessions之stop trace)賦值: 其中再呼叫stop()得同一Promise
+        let sessions = null
         stopPm = Promise.resolve().then(async () => {
-            await stopStep(() => ss.stopSessions())
+            await sessions
             if (hbTimer !== null) {
                 clearInterval(hbTimer)
                 hbTimer = null
@@ -749,6 +773,7 @@ function WConverwsServer(opt) {
                 }
             })
         })
+        sessions = stopStep(() => ss.stopSessions())
         return stopPm
     }
 
@@ -775,7 +800,7 @@ export default WConverwsServer
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 07:34:43 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 03:22:55 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

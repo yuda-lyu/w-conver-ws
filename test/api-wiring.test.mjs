@@ -536,23 +536,31 @@ describe('api-wiring', function() {
             let s = await srv()
             let ctx = { tag: 'ctx' }
             let seen = []
+            let booms = 0
+            s.wo.on('execute', () => {
+                booms += 1
+                throw new Error('listener boom')
+            })
             s.wo.on('execute', function(func, input, pm) {
                 seen.push(this.tag)
                 pm.resolve(1)
             }, ctx)
-            s.wo.on('execute', () => {
-                throw new Error('listener boom')
-            })
             let c = await openClient(s.url)
             tr.client(c)
-            let opens = 0
-            c.wo.once('connClose', () => {
-                opens += 1
+            let n = { on: 0, once: 0 }
+            c.wo.on('serverPush', () => {
+                n.on += 1
+            })
+            c.wo.once('serverPush', () => {
+                n.once += 1
             })
             assert.strictEqual(await c.wo.execute('f', 1), 1)
             assert.deepStrictEqual(seen, ['ctx'])
-            await c.wo.close()
-            assert.strictEqual(opens, 1)
+            assert.strictEqual(booms, 1, '會拋錯之監聽者確實被呼叫')
+            assert.deepStrictEqual(s.errors, ['listener threw'])
+            await s.wo.pushAll(1)
+            await s.wo.pushAll(2)
+            assert.deepStrictEqual(n, { on: 2, once: 1 })
         })
     })
 })

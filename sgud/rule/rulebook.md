@@ -97,13 +97,33 @@
 ## T1 傳輸事件 → 核心入口(單一擁有者:兩個轉接檔之事件接線區)
 
 - **規則**:每個傳輸事件只轉成一個核心入口,不另寫判斷:
-  - 伺服端:`wss.on('connection')` → `ss.attach(conn)`(握手由客戶端 hello 之 `authorization` 經 `verifyConn` 驗證;`conn` 含 `id`、`address`、`query`、`headers`、`sendChunk`、`sendControl`、`close`、`terminate`);`message` 之資料片 → `h.onChunk(meta, bytes, ackCb)`(`ackCb` 回 ack 框,冪等);ack 框 → 以 `ackId` 找回 `sendChunk` 之 `ackCb`(遲到、重複、未知者靜默忽略);控制框 `hello` → `h.onHello({ v, chunkBytes, authorization })`;文字框、解不出之框、未知之 `t` → `h.onViolation()`(T3);`close` → `h.onClose()`;`wo.pushAll`/`pushTo` → `ss.pushAll`/`pushTo`(轉接層之 `stopping` 旗標已立者先 reject `'disconnected'`:`stop()` 同步設旗,而核心之 `stopSessions` 於微任務內才生效,同一同步堆疊內之 `stop(); pushAll()` 否則仍會送出);`wo.stop` → `ss.stopSessions()`(先於任何傳輸之拆除).
-  - 用戶端:`connect()` 內先 `cs.getAuthorization()`(取權杖耗時不計入握手期限,失敗 → 永久關閉),再建立 WebSocket;`open` → `cs.onConnect(conn)` 後送 hello 控制框(`{ t:'hello', ...cs.hello(), authorization }`);資料片 → `cs.onChunk`;ack → 對回 `ackCb`;控制框 `hello` → `cs.onHello({ v, chunkBytes, maxMessageBytes })`;`partial expired`(字串 `id`)→ `cs.onPartialExpired(id)`;`ping` → 無動作(僅重置活性);其餘 → `cs.onViolation()`;`close` → 依〈關閉碼〉(`cs.onDenied`/`cs.shutdown`/`cs.onDisconnect`);`wo.execute`/`push` → `cs.execute`/`push`;`wo.close` → `cs.close()`.
+  - 伺服端:`wss.on('connection')` → `ss.attach(conn)`(握手由客戶端 hello 之 `authorization` 經 `verifyConn` 驗證;`conn` 含 `id`、`address`、`query`、`headers`、`sendChunk`、`sendControl`、`close`、`terminate`);`message` 之資料片 → `h.onChunk(meta, bytes, ackCb)`(`ackCb` 回 ack 框,冪等);ack 框 → 以 `ackId` 找回 `sendChunk` 之 `ackCb`(遲到、重複、未知者靜默忽略);控制框 `hello` → `h.onHello({ v, chunkBytes, authorization })`;文字框、解不出之框、未知之 `t` → `h.onViolation()`(T3);`close` → `h.onClose()`;`wo.pushAll`/`pushTo` → `ss.pushAll`/`pushTo`(轉接層之 `stopping` 旗標已立者先 reject `'disconnected'`:核心停止後本即拒,此閘門涵蓋 `stopSessions` 非預期拋錯而會期仍在者);`wo.stop` → `ss.stopSessions()`(於 `stop()` 返回之前同步呼叫,先於任何傳輸之拆除).
+  - 用戶端:`connect()` 內先 `cs.getAuthorization()`(取權杖耗時不計入握手期限,失敗 → 永久關閉),編好 hello 控制框(`{ t:'hello', ...cs.hello(), authorization }`;逾 `MAX_CONTROL_BYTES` 者同取權杖失敗,見〈身分驗證責任〉),再建立 WebSocket;`open` → `cs.onConnect(conn)` 後送該 hello;資料片 → `cs.onChunk`;ack → 對回 `ackCb`;控制框 `hello` → `cs.onHello({ v, chunkBytes, maxMessageBytes })`;`partial expired`(字串 `id`)→ `cs.onPartialExpired(id)`;`ping` → 無動作(僅重置活性);其餘 → `cs.onViolation()`;`close` → 依〈關閉碼〉(`cs.onDenied`/`cs.shutdown`/`cs.onDisconnect`);`wo.execute`/`push` → `cs.execute`/`push`;`wo.close` → `cs.close()`.
   - **舊連線之遲到事件以世代比對後才轉交核心**(補正 8):用戶端每次連線一個 `att`,事件處理一律先檢查 `att.dead || att !== cur`;重連後舊連線之 `close`、`message`、`error`、`open` 全部丟棄.
-  - **終態先於通知**:`terminalPending` 先記下永久關閉之原因,再通知監聽者;監聽者於通知內同步 `close()` 時 `wo.close` 以 `cs.shutdown(terminalPending)` 保留該終態,不改寫為 `'closed'`.
-- **盤點**:`git grep -n "\.on('\|ws\.on(\|wss\.on(" -- src/WConverwsServer.mjs`;`git grep -n "onChunk\|onHello\|onViolation\|onClose\|onConnect\|onDenied\|onDisconnect\|onPartialExpired\|shutdown(\|\.attach(" -- src`(核心入口之呼叫點;每一站點對應上列一個傳輸事件).
+  - **終態先於通知**:`terminalPending` 先記下永久關閉之原因,再通知監聽者;監聽者於通知內同步 `close()` 時 `wo.close` 以 `cs.shutdown(terminalPending)` 保留該終態,不改寫為 `'closed'`.「通知」含四種外部函數:事件監聽者、`onTrace`、`funLog`、核心於本層呼叫期間所發之事件.傳輸已中斷而不會再重連者(`willRetry()` 為 `false`)於第一個通知之前以 `markEnd()` 定案為 `'disconnected'`;其後另有確定之原因者(4002、4003、4004)由 `onClose` 覆寫;仍會重連者不定案(通知內之 `close()` 為使用端之關閉,終態 `'closed'`).`close()` 之後不另發 `error('disconnected')`.
+  - **呼叫外部函數之後不使用先前讀得之狀態**(同核心 R-CR-18 ⑦):返回後還要作用於該連線者以現行狀態重查(用戶端 `ended`、`att.dead || att !== cur`,伺服端 `rec.closing`、`stopping`),不另設旗標.站點全集(2026-12-28 以下列盤點指令逐站判定,同函數者併為一列):
+
+    | 站點 | 外部函數 | 返回後 | 判定 |
+    |---|---|---|---|
+    | 用戶端 `emitError`、`terminal` | `funLog`、`error` 監聽者、`cs.shutdown` | 只發固定字串;`ended`、`terminalPending` 已先記 | 已套 |
+    | 用戶端 `afterDisconnect` | `onTrace`(`reconnect-schedule`) | 無後續;計時器先登記 | 已套 |
+    | 用戶端 `failAttempt`、`onClose`(4001、其他) | `connClose`、`error` 監聽者(經 `cs.onDisconnect`) | `afterDisconnect` 重查 `ended`;`markEnd()` 先定案(`failAttempt` 由其呼叫端於第一個通知之前為之) | 已套 |
+    | 用戶端 `onClose`(4002、4003、4004) | 同上 | 終態先記;`cs.shutdown` 以首個原因為準 | 已套 |
+    | 用戶端心跳逾時、握手逾時 | `onTrace`、`funLog` | `failAttempt` 重查 `att.dead`;`markEnd()` 先定案 | 已套 |
+    | 用戶端 `onHello` | `connOpen` 監聽者、`cs.onViolation` | 每次返回後重查 `ended || att.dead || att !== cur` | 已套 |
+    | 用戶端 `conn.terminate` | 無(核心於返回後才發 `connClose`) | 重連或終止延至微任務;`markEnd()` 先定案 | 已套 |
+    | 用戶端 `connect` | `getToken`、`error` 監聽者(經 `cs.getAuthorization`) | 重查 `ended || g !== gen` | 已套 |
+    | 用戶端 hello 組不出(`cs.hello()` 非預期拋錯)或送不出、無法建立 WebSocket、`ws-error` | `funLog`、`onTrace` | `failAttempt`、`afterDisconnect` 重查;`markEnd()` 先定案 | 已套 |
+    | 用戶端 `wo.close` | 核心所發之事件 | `cur !== null` 為現值 | 已套 |
+    | 伺服端 `sweep` | `onTrace`(`heartbeat-tick`、`heartbeat-timeout`) | `connIds()` 於其後才讀;`terminateWs`、`sendFrame` 以現值判斷 | 已套 |
+    | 伺服端 `ws.on('error')` | `onTrace`、`funLog`、`error` 監聽者 | `errEmitted` 先記;其後無狀態 | 已套 |
+    | 伺服端 `ws.on('close')`、`ws.on('message')` | 核心所發之事件、`verifyConn` | 記帳先改完;每則來訊只呼叫一個核心入口,ack 回呼以現值判斷 | 已套 |
+    | 伺服端 `listening`、`listen failed` | `funLog`、`error` 監聽者 | 只落定 `ready` 之定值 | 已套 |
+    | 伺服端 `wo.stop` | `onTrace`(`stop`)、`stop failed` 之通報 | `stopPm` 先賦值;其餘步驟於微任務以現值執行 | 已套 |
+
+- **盤點**:`git grep -nE "trace\(|diag\(|emitError\(|guardCore\(|stopStep\(|po\.funLog\(|markEnd\(" -- src`(外部函數之呼叫站點;新增者逐一列入上表);`git grep -n "\.on('\|ws\.on(\|wss\.on(" -- src/WConverwsServer.mjs`;`git grep -n "onChunk\|onHello\|onViolation\|onClose\|onConnect\|onDenied\|onDisconnect\|onPartialExpired\|shutdown(\|\.attach(" -- src`(核心入口之呼叫點;每一站點對應上列一個傳輸事件).
 - **判準**:已套=上列每一事件各有接線案(下列測試);未套=轉接層於轉入核心之前自行解析封套、計數或改寫落定值.
-- **測試**:`test/api-wiring.test.mjs`「伺服端: 傳輸事件 → 核心入口(T1)」「客戶端: 傳輸事件 → 核心入口(T1)與核心 → 傳輸函數(T2)」(走真實 ws;對端為原始 `ws` 或假伺服器,以線上位元組觀察)、`test/api-connection.test.mjs`「舊連線之遲到事件被丟棄(補正8)」.
+- **測試**:`test/api-wiring.test.mjs`「伺服端: 傳輸事件 → 核心入口(T1)」「客戶端: 傳輸事件 → 核心入口(T1)與核心 → 傳輸函數(T2)」(走真實 ws;對端為原始 `ws` 或假伺服器,以線上位元組觀察)、`test/api-connection.test.mjs`「舊連線之遲到事件被丟棄(補正8)」「已發生之終止原因先定案再通知」(每一種通知一案,含仍會重連之對照).
 
 ## T2 核心 → 傳輸函數(單一擁有者:兩個轉接檔之 `conn` 物件)
 
@@ -152,14 +172,26 @@
 
 ## 〈身分驗證責任〉
 
-- **規則**:`verifyConn` 之判定、遮罩與嚴格 `true` 皆在核心(R-CR-09、R-CR-10).轉接層只做:①用戶端於每次(重)連線前 `cs.getAuthorization()`,以 hello 控制框之 `authorization`(`${tokenType} ${token}`)送出,**不放網址、不放標頭**;②伺服端以升級請求之 `query`、`headers`、`address` 組入 `conn`(`verifyConn` 可取得 `origin` 等標頭);③`verifyConn` 拒絕 → 核心以 4002 關閉,用戶端永久關閉.**不檢查 `Origin`**(瀏覽器之跨站連線與其他連線同樣只以 `verifyConn` 判定).未給 `verifyConn` 者全部放行,README 與 JSDoc 明寫.
+- **規則**:`verifyConn` 之判定、遮罩與嚴格 `true` 皆在核心(R-CR-09、R-CR-10).轉接層只做:①用戶端於每次(重)連線前 `cs.getAuthorization()`,以 hello 控制框之 `authorization`(`${tokenType} ${token}`)送出,**不放網址、不放標頭**;②伺服端以升級請求之 `query`、`headers`、`address` 組入 `conn`(`verifyConn` 可取得 `origin` 等標頭);③`verifyConn` 拒絕 → 核心以 4002 關閉,用戶端永久關閉;④權杖使 hello 訊框逾控制訊框上限(`MAX_CONTROL_BYTES`,16384 位元組;伺服端之 `decodeFrame` 對超長者只計違規而無從讀取)者,於建立 WebSocket 之前即以與 `getToken` 失敗相同之方式處置:`terminal('getToken failed')`(`error` 一次、永久關閉、全部呼叫以該詞落定),診斷之 `safe` 為 `{ code:'message too large', count:<位元組數> }`、細節寫明長度與上限,不含權杖.交給 `verifyConn` 之 `query`、`headers` 每次為複本(核心 R-CR-10).**不檢查 `Origin`**(瀏覽器之跨站連線與其他連線同樣只以 `verifyConn` 判定).未給 `verifyConn` 者全部放行,README 與 JSDoc 明寫.
 - **盤點**:`git grep -n "authorization\|getAuthorization" -- src`.
-- **測試**:`test/api-auth.test.mjs`(握手之放行判定:嚴格等於 `true`;每則請求之驗證;憑證之傳遞:權杖不在網址或標頭;握手期限).
+- **測試**:`test/api-auth.test.mjs`(握手之放行判定:嚴格等於 `true`;每則請求之驗證;交給 `verifyConn` 之查詢與標頭;憑證之傳遞:權杖不在網址或標頭;權杖過長:上限 ±1 位元組、非 ASCII、重連時才過長;握手期限).
 
 ## 〈失敗通道〉(T6)
 
-- **規則**:轉接層發出之 `error` 事件值、reject 值與關閉原因一律取自核心之 `ERR_CODES`;`connClose` 之 `reason` 為 `ERR_CODES` 之一(傳輸原生之碼與字串不外露).轉接層自行發出者(皆屬 `ERR_CODES`):`'listen failed'`、`'stop failed'`(核心保留給轉接層)、`'protocol error'`(伺服端 ws 框錯誤之一次通報)、`'disconnected'`(不會再重連者之終止)、`'getToken failed'`(經核心).
-- **盤點**:`git grep -n "emitError('\|terminal('\|shutdown('" -- src`(逐一核對屬 `ERR_CODES`).
+- **規則**:轉接層發出之 `error` 事件值、reject 值與關閉原因一律取自核心之 `ERR_CODES`;`connClose` 之 `reason` 為 `ERR_CODES` 之一(傳輸原生之碼與字串不外露).轉接層自行發出者(皆屬 `ERR_CODES`):`'listen failed'`、`'stop failed'`(核心保留給轉接層)、`'protocol error'`(伺服端 ws 框錯誤之一次通報)、`'disconnected'`(不會再重連者之終止)、`'getToken failed'`(權杖過長;`getToken` 本身之失敗由核心發出)、`'protocol error'` 與 `'protocol version mismatch'`(用戶端收到 4003、4004).
+- **`error` 事件與診斷輸出同發**:每一則 `error` 之前先以同一字串輸出一次診斷(`funLog` 或 console);轉接層自行發出者一律經 `emitError`,不直接 `cs.emit('error', …)`.終止路徑全集:
+
+  | 終止路徑 | 診斷 | `error` | 發出者 |
+  |---|---|---|---|
+  | 4001(伺服器停止;會重連者為暫時) | `disconnected by server` | 同左 | 核心 `onDisconnect` |
+  | 4002(握手被拒) | `permission denied` | 同左 | 核心 `onDenied` |
+  | 4003、4004 | `protocol error`、`protocol version mismatch` | 同左 | 轉接層 `emitError` |
+  | 自行判定之違規累計、版本不合、hello 逾時 | 同上兩詞 | 同左 | 核心 |
+  | 不會再重連之中斷(含 4000、其他關閉碼、握手逾時、心跳逾時、ack 逾時) | `disconnected` | 同左 | 轉接層 `terminal` |
+  | `getToken` 失敗;權杖過長 | `getToken failed` | 同左 | 核心;轉接層 `terminal` |
+  | 使用端 `close()` | 無 | 無 | — |
+
+- **盤點**:`git grep -n "emitError(\|terminal('\|shutdown('" -- src`(逐一核對屬 `ERR_CODES`);`git grep -n "emit('error'" -- src` → 恰 2 處(兩端之 `emitError` 內).
 - **測試**:`test/api-failure.test.mjs`、`test/api-diag.test.mjs`、`test/api-connection.test.mjs`.
 
 ## 〈值之往返〉
@@ -197,18 +229,21 @@
 
 ## 〈生命週期〉(T7)
 
-- **規則**:伺服器 `ready` 恆 resolve 布林(埠被占 → `false` ＋ `error('listen failed')`,不 reject);`funLog` 於監聽後收 `('listening', { port, host })`(`port: 0` 時供取得實際埠);`stop()` 順序固定:標記 `stopping`(同步)→ 本體延至微任務(使 `stopPm` 先賦值,通知期間再呼叫 `stop()` 得同一 Promise)→ `ss.stopSessions()`(核心同步落定在途)→ 停心跳 → `await wo.ready` → 全部 ws 連線(含尚在握手者)以 4001 關閉並至多等 `STOP_DRAIN_MS` → 逾時者強制中斷(trace `stop-drain-timeout`)→ `wss.close()` → `server.close()` 並 `closeAllConnections()`;`stop()` 恆 resolve、冪等(各步驟之拋錯隔離見〈故障隔離〉).一般 http 請求回 426(`Content-Length` 與 `Content-Type: text/plain`).用戶端 `close()`:恆 resolve、冪等;停止重連、關閉碼 1000、清全部計時器(握手、心跳、重連、關閉寬限);其後之呼叫 reject `'closed'`.心跳:伺服端每 `heartbeatMs`(預設 30000;0 停用;1000～600000)對每條連線送 ws ping,已通過握手者另送控制框 `ping`;連續兩個間隔無任何來訊(訊框、ws `ping`、ws `pong`;伺服端兩種控制框事件皆須接)者 `terminate`(trace `heartbeat-timeout`);用戶端依伺服端 hello 之 `heartbeatMs`(未帶或 0 即不偵測,不計違規)同樣偵測(瀏覽器看不到 ws ping,以控制框 `ping` 判定).
+- **規則**:伺服器 `ready` 恆 resolve 布林(埠被占 → `false` ＋ `error('listen failed')`,不 reject);`funLog` 於監聽後收 `('listening', { port, host })`(`port: 0` 時供取得實際埠);`stop()` 順序固定:標記 `stopping` → `stopPm` 賦值(拆除傳輸之步驟排入微任務)→ `ss.stopSessions()`(核心同步落定在途;通知期間再呼叫 `stop()` 得同一 Promise)→ 返回(以上皆同步:返回之後不再發 `connChange`、`execute`、`clientPush`)→ 停心跳 → `await wo.ready` → 全部 ws 連線(含尚在握手者)以 4001 關閉並至多等 `STOP_DRAIN_MS` → 逾時者強制中斷(trace `stop-drain-timeout`)→ `wss.close()` → `server.close()` 並 `closeAllConnections()`;`stop()` 恆 resolve、冪等(各步驟之拋錯隔離見〈故障隔離〉).一般 http 請求回 426(`Content-Length` 與 `Content-Type: text/plain`).用戶端 `close()`:恆 resolve、冪等;停止重連、關閉碼 1000、清全部計時器(握手、心跳、重連、關閉寬限);其後之呼叫 reject `'closed'`.心跳:伺服端每 `heartbeatMs`(預設 30000;0 停用;1000～600000)對每條連線送 ws ping,已通過握手者另送控制框 `ping`;連續兩個間隔無任何來訊(訊框、ws `ping`、ws `pong`;伺服端兩種控制框事件皆須接)者 `terminate`(trace `heartbeat-timeout`);用戶端依伺服端 hello 之 `heartbeatMs`(未帶或 0 即不偵測,不計違規)同樣偵測(瀏覽器看不到 ws ping,以控制框 `ping` 判定).
 - **盤點**:`git grep -n "setTimeout(\|setInterval(" -- src`(每個計時器須有對應之 clear 或 `unref`).
 - **判準**:測試收尾之殘留檢查(`test/tools/harness.mjs` 之 `createTracker().end`:埠釋放、行程監聽數回基準、無殘留計時器)全綠.
-- **測試**:`test/api-lifecycle.test.mjs`(含「`stop()` 於監聽進行中呼叫須等監聽完成」「`stop()` 須等 `server.close` 之完成通知」兩案,以攔截 `dns.lookup`／`http.Server.prototype.close` 扣住時序)、`test/api-connection.test.mjs`(含「`ws.send` 拋錯即回報未送出」「核心永久關閉時握手期限計時器隨即清除」「`hello` 之 `heartbeatMs` 無效而為第 3 次違規」)、`test/api-browser-path.test.mjs`(心跳),以及每個 api 測試檔之收尾.
+- **測試**:`test/api-lifecycle.test.mjs`(含「`stop()` 返回之前會期即已停止」〔驗證結果於前後 0～4 個微任務到達,三個階段各一案〕「`stop()` 於監聽進行中呼叫須等監聽完成」「`stop()` 須等 `server.close` 之完成通知」兩案,以攔截 `dns.lookup`／`http.Server.prototype.close` 扣住時序)、`test/api-connection.test.mjs`(含「`ws.send` 拋錯即回報未送出」「核心永久關閉時握手期限計時器隨即清除」「`hello` 之 `heartbeatMs` 無效而為第 3 次違規」)、`test/api-browser-path.test.mjs`(心跳),以及每個 api 測試檔之收尾.
 
 ## 〈用戶端傳輸〉(T8)
 
-- **opt 讀取**:`parseOpt` 以**同一個** `getOptReader` 先 `readSessionOpt(rd, side)`,再讀傳輸專屬之鍵,每鍵只讀一次;伺服端 `port`(預設 8080,0～65535)、`host`(預設 `127.0.0.1`)、`heartbeatMs`;用戶端 `url`(`ws:`/`wss:` 絕對網址,預設 `ws://localhost:8080`)、`reconnection`(預設 `true`)、`reconnectionAttempts`(預設 `Infinity`)、`reconnectionDelay`(預設 1000,≥100)、`reconnectionDelayMax`(預設 `max(5000, reconnectionDelay)`)、`randomizationFactor`(預設 0.5,0～1).已移除之鍵:`strSplitLength`、`token`(核心)、`maxPending`、`maxPayload`(本層),給了值(非 `undefined`/`null`)即同步拋錯.不改寫輸入 `opt`.`opt.debug===true` 時無效值之警告不含值.
+- **opt 讀取**:`parseOpt` 以**同一個** `getOptReader` 先 `readSessionOpt(rd, side)`,再讀傳輸專屬之鍵,每鍵只讀一次;伺服端 `port`(預設 8080,0～65535)、`host`(預設 `127.0.0.1`)、`heartbeatMs`;用戶端 `url`(`ws:`/`wss:` 絕對網址,預設 `ws://localhost:8080`)、`reconnection`(預設 `true`)、`reconnectionAttempts`(預設 `Infinity`)、`reconnectionDelay`(預設 1000,≥100)、`reconnectionDelayMax`(預設 `max(5000, reconnectionDelay)`)、`randomizationFactor`(預設 0.5,0～1).已移除之鍵:`strSplitLength`、`token`(核心)、`maxPending`、`maxPayload`(本層),給了值(`rd.status(鍵) !== 'absent'`:非 `undefined`/`null`,讀取拋錯者亦是)即同步拋錯.不改寫輸入 `opt`.`opt.debug===true` 時無效值之警告不含值.
+  - **連線目標**(`url`、`port`、`host`):給了而無效者以 `rd.strict`/`rd.strictInt` 同步拋錯(`invalid opt.<鍵>: must be …`,不含值),不改連或改聽預設之位址;`undefined`、`null` 為未給,取預設;`opt` 本身給了而非一般物件者同樣拋錯(`invalid opt: must be a readable object`).依據:跨套件規格〈輸入參數之檢測機制〉之連線目標一節,作法同 `w-comor-websocket`.
+  - **數值鍵收數字字串**:`port`、`heartbeatMs`、`reconnectionAttempts`、`reconnectionDelay`、`reconnectionDelayMax`、`randomizationFactor` 一律經 `rd.int`/`rd.num`/`rd.strictInt`,不自寫 `Number.isSafeInteger` 之判定(會拒收數字字串);`reconnectionAttempts` 另收 `Infinity`;`heartbeatMs` 之有效範圍不連續(0 或 1000～600000),1～999 者另以 `rd.warn` 警告後取預設.
+  - **未宣告之鍵**:`getOptReader` 之 `known` 為核心之 `SESSION_OPT_KEYS`、本層之鍵與已移除之鍵(模組常數 `KNOWN`);核心之鍵不在本套件另抄一份.新增傳輸專屬之鍵時一併加入.
 - **退避**:延遲 = `min(reconnectionDelayMax, reconnectionDelay × 2^n)` 加上 ±`randomizationFactor` 之隨機偏移(結果夾於 [0, max]);`n` 為連續失敗次數,握手通過(收到 hello)後歸零;`reconnectionAttempts` 為連續次數上限.trace `reconnect-schedule`(`{ delay, attempt }`).
 - **握手期限**(補正 3):由轉接層自**建立 WebSocket 起**計時(`ackTimeoutMs`),涵蓋升級與 hello,早於核心之期限(核心自 `onConnect` 起算);屆至:trace `connect-timeout`、診斷 `handshake timeout`(warn)、`failAttempt`(結束該連線、丟棄其後事件、`cs.onDisconnect`、依退避重連).取權杖之耗時不計入.
 - **瀏覽器分支**:`w-websocket-client` 於 `window.document` 存在時用 `getGlobal().WebSocket`(原生),`binaryType='arraybuffer'`;`wsOptions`(`maxPayload`、`perMessageDeflate`)只 Node.js 端有作用;瀏覽器無 `terminate()` 者改 `close()`.原生 `WebSocket` 之 `close` 事件只帶碼,故用戶端以碼對照原因(〈關閉碼〉).未經 `w-websocket-client` 之缺口:無(`isBinary`、關閉碼、`binaryType` 皆由其現行介面取得).
-- **盤點**:`git grep -n "rd(\|rd\.\(int\|num\|read\)" -- src`;`git grep -n "new WSC\|WSC(" -- src`.
+- **盤點**:`git grep -nE "\brd(\(|\.[a-zA-Z]+\()|getOptReader\(" -- src`;`git grep -n "new WSC\|WSC(" -- src`.
 - **測試**:`test/unit-opt.test.mjs`、`test/api-connection.test.mjs`「重連之退避」、`test/api-wiring.test.mjs`「握手期限由轉接層自建立WebSocket起算(補正3)」、`test/api-browser-path.test.mjs`.
 
 ## 〈觀察事件〉
@@ -233,7 +268,7 @@
 | `unit-mergeSplitData` R10(`clear` 釋放)與隨機輸入不拋錯 | 清理與穩健 | 核心(`unit-assembler` 之清理與模糊輸入);轉接層:`api-protocol-malformed`「敵意之ws框」、`unit-frame`「未知種類與隨機位元組」 |
 | `unit-sendSplitData`(切片、無效 `strSplitLength`、序列化失敗) | 送端切片 | 核心(`splitBytes`、序列化);`unit-opt`(`strSplitLength` 已移除而拋錯);`api-failure`(不可序列化) |
 | `api-server-crash` 〈裁示1〉8 種惡意框、重複連線、TCP RST | 行程不結束 | `api-protocol-malformed`「敵意之ws框不使伺服器行程結束」(子行程,離開碼 0)、「用戶端收到敵意之ws框」 |
-| `api-server-crash` 〈裁示2〉EADDRINUSE、`open` 時機、非整數 `port` | 啟動錯誤 | `api-protocol-malformed`「伺服器啟動錯誤」、`api-lifecycle`「監聽」(`ready` 布林、`error('listen failed')`)、`unit-opt`(`port` 無效取預設) |
+| `api-server-crash` 〈裁示2〉EADDRINUSE、`open` 時機、非整數 `port` | 啟動錯誤 | `api-protocol-malformed`「伺服器啟動錯誤」、`api-lifecycle`「監聽」(`ready` 布林、`error('listen failed')`)、`unit-opt`(`port` 無效即同步拋錯) |
 | `api-server-protocol` 違規列、上限列、`maxPayload` 夾制 | 接收端防護 | `api-protocol-malformed`、`api-large`、`unit-opt`(`maxPayload` 已移除) |
 | `api-server-protocol` 〈裁示5〉(斷線後 `triggerBroadcast` 監聽數不增) | 連線清單 | `api-connection`「伺服端: 連線清單與用戶端離線」、`api-lifecycle`(30 次連線週期後無殘留);`harness.createTracker` 之監聽數與計時器回基準 |
 | `api-client` 假值輸出(`0/false/''/null/undefined`) | 值之往返 | `api-falsy` |
@@ -244,3 +279,4 @@
 ## 破壞性變更紀錄
 
 - 2026-12-15:協定 2(與 1.x 不互通):二進位框＋ack;協定與會期核心改用 `w-conver-core`;`host` 預設 `127.0.0.1`;`token`(網址)→ `getToken`(hello 之 `authorization`);`strSplitLength`、`maxPending`、`maxPayload` 移除並於建構時同步拋錯;事件與方法之新對應見 README〈Breaking changes〉〈Upgrade Notes〉.
+- 2026-12-28(晚於 1.0.129;線上格式不變):連線目標(`url`、`port`、`host`)與 `opt` 本身給了而無效者由取預設改為同步拋錯;其餘改動逐項見 README〈Breaking changes〉.

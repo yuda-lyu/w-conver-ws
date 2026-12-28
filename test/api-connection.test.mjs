@@ -3,6 +3,7 @@ import WebSocket from 'ws'
 import { startServer, newClient, openClient, waitEvent, waitConns, createTracker, killConns } from './tools/harness.mjs'
 import { wireClient, startFake } from './tools/peer.mjs'
 import { getFreePort, rawClient } from './tools/net.mjs'
+import { reasonOfCode } from '../src/frame.mjs'
 
 
 //連線生命週期(規則帳本〈關閉碼〉、T4): 關閉碼矩陣之每一列、各種中斷情形下在途/排隊/其後新呼叫之落定值與是否重連、退避、舊連線之遲到事件
@@ -424,6 +425,125 @@ describe('api-connection', function() {
             await assert.rejects(c.wo.execute('g', 1), (e) => e === 'getToken failed')
             assert.deepStrictEqual(s.conn.ids, [])
             assert.ok(!c.traces.evs.some((e) => e.type === 'reconnect-schedule'))
+        })
+
+        describe('已發生之終止原因先定案再通知: 於任一通知(error、connClose、onTrace、funLog)內同步close()者, 終態為該原因, 不被closed改寫', function() {
+
+            //closeAt, 起客戶端並於第一次出現指定之通知時同步close(); hits為命中次數(確認該通知確實發生)
+            function closeAt(url, at, opt = {}) {
+                let ref = { hits: 0, order: [] }
+                let on = (name) => {
+                    ref.order.push(name)
+                    if (name === at && ref.wo) {
+                        ref.hits += 1
+                        if (ref.hits === 1) {
+                            ref.wo.close()
+                        }
+                    }
+                }
+                let c = cli(url, { reconnection: false, ...opt, onTrace: (e) => on(`trace:${e.type}`), funLog: (label) => on(`diag:${label}`) })
+                ref.wo = c.wo
+                c.wo.on('error', (m) => on(`error:${m}`))
+                c.wo.on('connClose', (r) => on(`connClose:${r}`))
+                ref.c = c
+                return ref
+            }
+
+            //end, 等候中與其後之呼叫皆以want落定, 該通知確實發生過
+            async function end(ref, queued, want, errors) {
+                assert.strictEqual(await queued, want, '該次呼叫')
+                await assert.rejects(ref.wo.execute('g', 2), (e) => e === want)
+                assert.ok(ref.hits >= 1, `通知未發生: ${ref.order.join(', ')}`)
+                assert.deepStrictEqual(ref.order.filter((x) => x.startsWith('error:')), errors.map((x) => `error:${x}`))
+            }
+            let result = (p) => p.then(() => 'resolved', (e) => e)
+
+            for (let at of ['diag:getToken failed', 'error:getToken failed']) {
+                it(`getToken失敗(${at}): getToken failed`, async function() {
+                    let ref = closeAt('ws://127.0.0.1:1', at, {
+                        getToken: () => {
+                            throw new Error('no token')
+                        },
+                    })
+                    await end(ref, result(ref.wo.execute('f', 1)), 'getToken failed', ['getToken failed'])
+                })
+
+                it(`權杖過長(${at}): getToken failed`, async function() {
+                    let ref = closeAt('ws://127.0.0.1:1', at, { getToken: () => 'a'.repeat(17000) })
+                    await end(ref, result(ref.wo.execute('f', 1)), 'getToken failed', ['getToken failed'])
+                })
+            }
+
+            //[關閉碼(null為傳輸被毀), 通知, 終態, 所發之error]
+            for (let [code, at, want, errors] of [
+                [null, 'connClose:disconnected', 'disconnected', []],
+                [null, 'diag:disconnected', 'disconnected', ['disconnected']],
+                [4001, 'diag:disconnected by server', 'disconnected', ['disconnected by server']],
+                [4001, 'error:disconnected by server', 'disconnected', ['disconnected by server']],
+                [4001, 'connClose:disconnected by server', 'disconnected', ['disconnected by server']],
+                [4002, 'diag:permission denied', 'permission denied', ['permission denied']],
+                [4002, 'connClose:permission denied', 'permission denied', ['permission denied']],
+                [4003, 'diag:protocol error', 'protocol error', ['protocol error']],
+                [4003, 'connClose:protocol error', 'protocol error', ['protocol error']],
+                [4004, 'diag:protocol version mismatch', 'protocol version mismatch', ['protocol version mismatch']],
+            ]) {
+                it(`停用重連, ${code === null ? '傳輸被毀' : `關閉碼${code}`}(${at}): ${want}`, async function() {
+                    let f = await fake()
+                    let ref = closeAt(f.url, at)
+                    await waitEvent(ref.wo, 'connOpen')
+                    let gone = waitEvent(ref.wo, 'connClose')
+                    if (code === null) {
+                        f.conns[0].terminate()
+                    }
+                    else {
+                        f.conns[0].close(code, reasonOfCode(code))
+                    }
+                    await gone
+                    await end(ref, result(ref.wo.execute('f', 1)), want, errors)
+                })
+            }
+
+            it('停用重連, 連線被拒(trace:ws-error): disconnected', async function() {
+                let port = await getFreePort() //無人監聽
+                let ref = closeAt(`ws://127.0.0.1:${port}`, 'trace:ws-error')
+                await end(ref, result(ref.wo.execute('f', 1)), 'disconnected', [])
+            })
+
+            for (let at of ['trace:connect-timeout', 'diag:handshake timeout']) {
+                it(`停用重連, 握手逾時(${at}): disconnected`, async function() {
+                    let f = await fake(() => {}, { autoHello: false })
+                    let ref = closeAt(f.url, at, { ackTimeoutMs: 1000 })
+                    await end(ref, result(ref.wo.execute('f', 1)), 'disconnected', [])
+                })
+            }
+
+            for (let at of ['trace:heartbeat-timeout', 'connClose:disconnected']) {
+                it(`停用重連, 心跳逾時(${at}): disconnected`, async function() {
+                    let f = await fake(() => {}, { autoHello: { heartbeatMs: 1000 } })
+                    let ref = closeAt(f.url, at)
+                    await waitEvent(ref.wo, 'connOpen')
+                    await end(ref, result(ref.wo.execute('f', 1)), 'disconnected', [])
+                })
+            }
+
+            it('停用重連, ack逾時(connClose:timeout): 該次呼叫timeout, 其後disconnected', async function() {
+                let f = await fake(() => {}, { autoAck: false })
+                let ref = closeAt(f.url, 'connClose:timeout', { ackTimeoutMs: 1000 })
+                await waitEvent(ref.wo, 'connOpen')
+                assert.strictEqual(await result(ref.wo.execute('f', 1)), 'timeout')
+                await end(ref, result(ref.wo.execute('g', 1)), 'disconnected', [])
+            })
+
+            it('對照: 仍會重連之中斷(傳輸被毀)其通知內close()者為使用端之關閉, 終態為closed, 不再重連', async function() {
+                let f = await fake()
+                let ref = closeAt(f.url, 'connClose:disconnected', { reconnection: true })
+                await waitEvent(ref.wo, 'connOpen')
+                let gone = waitEvent(ref.wo, 'connClose')
+                f.conns[0].terminate()
+                await gone
+                await end(ref, result(ref.wo.execute('f', 1)), 'closed', [])
+                assert.ok(!ref.order.includes('trace:reconnect-schedule'))
+            })
         })
 
         it('用戶端心跳逾時: 伺服器hello告知heartbeatMs後轉為靜默, 連續兩個間隔無來訊 → trace heartbeat-timeout, 在途disconnected, 依退避重連', async function() {

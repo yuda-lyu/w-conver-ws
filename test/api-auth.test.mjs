@@ -1,4 +1,5 @@
 import assert from 'assert'
+import { inspect } from 'util'
 import { startServer, newClient, openClient, waitConns, waitEvent, createTracker } from './tools/harness.mjs'
 import { wireClient, startFake } from './tools/peer.mjs'
 import { rawClient } from './tools/net.mjs'
@@ -151,6 +152,91 @@ describe('api-auth', function() {
             assert.strictEqual(await c.wo.execute('f', 1).catch((e) => e), 'permission denied')
             boom = false
             assert.strictEqual(await c.wo.execute('f', 1), 'ok')
+        })
+    })
+
+    describe('交給verifyConn之查詢與標頭', function() {
+
+        it('verifyConn內改動query與headers(改值、增鍵、刪鍵)不影響同一連線其後各則請求之驗證所見', async function() {
+            let seen = []
+            let s = await srv({
+                verifyConn: (x) => {
+                    seen.push([x.apiType, { ...x.query }, x.headers.host, x.headers['x-a'], 'added' in x.headers])
+                    x.query.role = 'changed'
+                    x.headers.host = 'changed'
+                    x.headers.added = '1'
+                    delete x.headers['x-a']
+                    return true
+                },
+            })
+            s.wo.on('execute', (func, input, pm) => pm.resolve(input))
+            let p = await peerOf(s, { path: '/?role=user&n=1', headers: { 'x-a': 'v' } })
+            await p.hello()
+            await p.call('f', 1)
+            p.sendEnv({ t: 'push', mode: 'deliver', data: 1, authorization: '' })
+            await p.until(() => seen.length === 3)
+            let want = [{ role: 'user', n: '1' }, `127.0.0.1:${s.port}`, 'v', false]
+            assert.deepStrictEqual(seen, [['connect', ...want], ['execute', ...want], ['push', ...want]])
+        })
+    })
+
+    describe('權杖過長(握手之hello訊框逾控制訊框上限16384位元組)', function() {
+
+        //hello訊框之位元組數: 種類1 + JSON; 長度由權杖之UTF-8位元組數決定
+        let frameBytes = (token) => 1 + Buffer.byteLength(JSON.stringify({ t: 'hello', v: 2, chunkBytes: 524288, authorization: `Bearer ${token}` }))
+        let fit = 'a'.repeat(16384 - frameBytes(''))
+
+        it('恰為16384位元組者照常連線(伺服端收到完整之權杖)', async function() {
+            assert.strictEqual(frameBytes(fit), 16384)
+            let got = []
+            let s = await srv({
+                verifyConn: ({ authorization }) => {
+                    got.push(authorization)
+                    return true
+                },
+            })
+            tr.client(await openClient(s.url, { getToken: () => fit }))
+            assert.strictEqual(got.length, 1)
+            assert.ok(got[0] === `Bearer ${fit}`)
+        })
+
+        for (let [name, token] of [['多1個字元', `${fit}a`], ['含非ASCII(字元數較少而位元組數逾限)', '中'.repeat(6000)]]) {
+            it(`${name}: 同取權杖失敗——發error(getToken failed)恰一次並永久關閉, 等候中與其後之呼叫皆getToken failed, 不建立WebSocket、不重連; 診斷寫明原因與長度而不含權杖`, async function() {
+                assert.ok(frameBytes(token) > 16384)
+                let f = await startFake(() => {})
+                tr.onEnd(() => f.close())
+                let c = tr.client(newClient(f.url, { getToken: () => token, timeout: 3000 })) //逾時縮短: 未判定而一直重連者以timeout轉紅
+                let calls = [c.wo.execute('f', 1), c.wo.push(1)].map((p) => p.then(() => 'resolved', (e) => e))
+                assert.deepStrictEqual(await Promise.all(calls), ['getToken failed', 'getToken failed'])
+                await assert.rejects(c.wo.execute('g', 1), (e) => e === 'getToken failed')
+                assert.deepStrictEqual(c.errors, ['getToken failed'])
+                assert.strictEqual(f.conns.length, 0)
+                assert.deepStrictEqual(c.traces.evs.filter((e) => ['reconnect-schedule', 'ws-error', 'connect-timeout'].includes(e.type)), [])
+                let hit = c.logs.filter((l) => l.label === 'getToken failed')
+                assert.strictEqual(hit.length, 1)
+                assert.deepStrictEqual({ ...hit[0].safe }, { code: 'message too large', count: frameBytes(token) })
+                assert.strictEqual(hit[0].detail, `the hello frame with the authorization is ${frameBytes(token)} bytes, the limit is 16384`)
+                assert.ok(!inspect(c.logs, { depth: 8, maxStringLength: Infinity }).includes(token.slice(0, 20)))
+            })
+        }
+
+        it('重連時才取得過長之權杖者: 該次即永久關閉, 不再重連', async function() {
+            let f = await startFake(() => {})
+            tr.onEnd(() => f.close())
+            let n = 0
+            let c = tr.client(newClient(f.url, {
+                getToken: () => {
+                    n += 1
+                    return n === 1 ? 'ok' : `${fit}a`
+                },
+            }))
+            await waitEvent(c.wo, 'connOpen')
+            let failed = waitEvent(c.wo, 'error', (m) => m === 'getToken failed')
+            f.conns[0].terminate()
+            await failed
+            await assert.rejects(c.wo.execute('g', 1), (e) => e === 'getToken failed')
+            assert.strictEqual(f.conns.length, 1)
+            assert.strictEqual(c.traces.evs.filter((e) => e.type === 'reconnect-schedule').length, 1)
         })
     })
 

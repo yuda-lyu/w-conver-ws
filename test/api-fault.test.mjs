@@ -138,12 +138,16 @@ describe('api-fault', function() {
 
     describe('伺服端', function() {
 
-        it('stop(): 核心stopSessions拋錯時仍resolve, 發error(stop failed), 連線以4001關閉、心跳計時器清除、埠釋放', async function() {
+        it('stop(): 核心stopSessions拋錯時仍resolve, 發error(stop failed), 其後之推送仍拒、連線以4001關閉、心跳計時器清除、埠釋放', async function() {
             let s = await srv({ heartbeatMs: 1000 })
             let p = await peerOf(s)
             await p.hello()
+            let [id] = s.conn.ids
             let f = fault('ss.stopSessions')
-            await s.wo.stop()
+            let pm = s.wo.stop()
+            await assert.rejects(s.wo.pushAll(1), (e) => e === 'disconnected') //會期未能結束: 由轉接層擋下
+            await assert.rejects(s.wo.pushTo(id, 1), (e) => e === 'disconnected')
+            await pm
             assert.strictEqual(f.hits, 1)
             assert.deepStrictEqual(s.errors, ['stop failed'])
             assert.ok(detailHas(s, 'stop failed', 'injected fault: ss.stopSessions'))
@@ -435,6 +439,69 @@ describe('api-fault', function() {
             assert.strictEqual(f.hits, 1)
             assert.ok(detailHas(c, 'shutdown failed', 'injected fault: cs.shutdown'))
         })
+
+        for (let [entry, at] of [['cs.hello', '建立連線之前'], ['cs.onConnect', '連上之後']]) {
+            it(`核心${entry}拋錯(${at})而本次握手送不出: 診斷hello failed一次, 依退避重連並連上, 排隊中之呼叫照常完成`, async function() {
+                let s = await srv()
+                s.wo.on('execute', (func, input, pm) => pm.resolve(input))
+                let f = fault(entry)
+                let c = cli(s.url, { timeout: 10000 })
+                assert.strictEqual(await c.wo.execute('f', 'v'), 'v')
+                assert.strictEqual(f.hits, 1)
+                assert.ok(detailHas(c, 'hello failed', `injected fault: ${entry}`))
+                assert.strictEqual(c.traces.evs.filter((e) => e.type === 'reconnect-schedule').length, 1)
+                assert.deepStrictEqual(c.errors, [])
+            })
+        }
+
+        for (let [label, at, make] of [
+            ['hello failed', '建立連線之前', async () => {
+                fault('cs.hello')
+                return 'ws://127.0.0.1:1'
+            }],
+            ['hello failed', '連上之後', async () => {
+                let f = await fake()
+                fault('cs.onConnect')
+                return f.url
+            }],
+            ['can not create websocket', '建立時', async () => {
+                patch(http, 'request', () => () => {
+                    throw new Error('injected fault: request') //WebSocket建構子拋錯
+                })
+                return 'ws://127.0.0.1:1'
+            }],
+        ]) {
+            it(`停用重連而本次連線失敗(${label}, ${at}): 終態disconnected, 診斷與error(disconnected)各一次; 於該診斷之funLog內同步close()者終態不變`, async function() {
+                for (let closing of [false, true]) {
+                    let url = await make()
+                    let ref = {}
+                    let labels = []
+                    let c = cli(url, {
+                        reconnection: false,
+                        funLog: (l) => {
+                            labels.push(l)
+                            if (closing && l === label) {
+                                ref.wo.close()
+                            }
+                        },
+                    })
+                    ref.wo = c.wo
+                    await assert.rejects(c.wo.execute('f', 1), (e) => e === 'disconnected')
+                    await assert.rejects(c.wo.execute('g', 1), (e) => e === 'disconnected')
+                    assert.deepStrictEqual(labels, closing ? [label] : [label, 'disconnected'])
+                    assert.deepStrictEqual(c.errors, closing ? [] : ['disconnected'])
+                }
+            })
+
+            it(`無funLog時: 本次連線失敗(${label}, ${at})之診斷寫console.error, 不寫其他等級`, async function() {
+                let url = await make()
+                let lines = captureConsole()
+                let c = cli(url, { reconnection: false, funLog: null })
+                await assert.rejects(c.wo.execute('f', 1), (e) => e === 'disconnected')
+                assert.deepStrictEqual(lines.error.map((a) => a[0]), [label, 'disconnected'])
+                assert.deepStrictEqual([lines.warn, lines.log], [[], []])
+            })
+        }
 
         it('無funLog時: 用戶端之故障診斷寫console.error(非console.log)', async function() {
             let s = await srv()

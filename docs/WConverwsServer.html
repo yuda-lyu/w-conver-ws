@@ -87,7 +87,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line178">line 178</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line200">line 200</a>
     </li></ul></dd>
     
 
@@ -293,7 +293,7 @@ wo.ready.then((ok) => {
                 </td>
             
 
-            <td class="description last"><p>輸入伺服器之埠(0～65535整數或數字字串, 0為系統配發, 實際之埠見funLog之'listening'事件)，預設8080</p></td>
+            <td class="description last"><p>輸入伺服器之埠(0～65535整數或數字字串, 0為系統配發, 實際之埠見funLog之'listening'事件)，預設8080；給了而無效時同步拋錯</p></td>
         </tr>
 
     
@@ -333,7 +333,7 @@ wo.ready.then((ok) => {
                 </td>
             
 
-            <td class="description last"><p>輸入綁定位址，預設'127.0.0.1'(只接受本機連線)，需對外服務者明給'0.0.0.0'</p></td>
+            <td class="description last"><p>輸入綁定位址，預設'127.0.0.1'(只接受本機連線)，需對外服務者明給'0.0.0.0'；給了而非字串或為空白者同步拋錯</p></td>
         </tr>
 
     
@@ -373,7 +373,7 @@ wo.ready.then((ok) => {
                 </td>
             
 
-            <td class="description last"><p>輸入心跳間隔毫秒數(0為停用, 否則1000～600000)，預設30000；每個間隔對連線送ws ping，連續兩個完整間隔未收到該連線之任何訊框、ws ping或pong者強制中斷(間隔之相位與連線建立時刻無關, 故完全無聲之連線於建立後約2～3個間隔內被切斷)</p></td>
+            <td class="description last"><p>輸入心跳間隔毫秒數(0為停用, 否則1000～600000; 整數或數字字串)，預設30000；每個間隔對連線送ws ping，連續兩個完整間隔未收到該連線之任何訊框、ws ping或pong者強制中斷(間隔之相位與連線建立時刻無關, 故完全無聲之連線於建立後約2～3個間隔內被切斷)</p></td>
         </tr>
 
     
@@ -411,7 +411,7 @@ wo.ready.then((ok) => {
                 </td>
             
 
-            <td class="description last"><p>輸入身分驗證函數(sync或async)，以({ apiType, authorization, query, headers, address })呼叫，apiType為'connect'(握手)、'execute'或'push'(每則請求)，回傳(或resolve)嚴格等於true才放行；未給全部放行；給了而非函數時全部拒絕並發一則error</p></td>
+            <td class="description last"><p>輸入身分驗證函數(sync或async)，以({ apiType, authorization, query, headers, address })呼叫，apiType為'connect'(握手)、'execute'或'push'(每則請求)，回傳(或resolve)嚴格等於true才放行；未給全部放行；給了而非函數時全部拒絕並發一則error；query與headers為每次呼叫各一份之複本，於函數內改動不影響其後之呼叫</p></td>
         </tr>
 
     
@@ -923,7 +923,7 @@ wo.ready.then((ok) => {
                 </td>
             
 
-            <td class="description last"><p>輸入opt無效時是否警告(不含值)，預設false</p></td>
+            <td class="description last"><p>輸入opt無效或有未宣告之鍵時是否警告(不含值)，預設false</p></td>
         </tr>
 
     
@@ -1014,7 +1014,7 @@ wo.ready.then((ok) => {
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line548">line 548</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line570">line 570</a>
     </li></ul></dd>
     
 
@@ -1087,14 +1087,14 @@ wo.ready.then((ok) => {
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>解析伺服器之opt(供WConverwsServer與測試使用; 不改寫opt)</p>
 <p>同一個讀取器先交w-conver-core之readSessionOpt(會期共用鍵), 再讀傳輸專屬之鍵(port、host、heartbeatMs), 每鍵只讀一次.
-同步throw只限: 已移除之鍵(strSplitLength、maxPending、maxPayload)給了值.
-其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值); verifyConn給了而非函數者另列於errs(建構後以error事件通知).</p></li></ul></dd>
+同步throw只限(訊息不含值): opt給了而非一般物件; 已移除之鍵(strSplitLength、maxPending、maxPayload)給了值; port、host給了而無效(監聽之位址不得改為預設). undefined與null為未給, 讀取拋錯者視為給了而無效.
+其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值); verifyConn給了而非函數者另列於errs(建構後以error事件通知); opt.debug為true時另對未宣告之自有鍵警告(只列鍵名).</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line84">line 84</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line103">line 103</a>
     </li></ul></dd>
     
 
@@ -1264,7 +1264,7 @@ wo.ready.then((ok) => {
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line584">line 584</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line606">line 606</a>
     </li></ul></dd>
     
 
@@ -1466,7 +1466,7 @@ wo.ready.then((ok) => {
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line600">line 600</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line622">line 622</a>
     </li></ul></dd>
     
 
@@ -1694,13 +1694,13 @@ wo.ready.then((ok) => {
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>停止(恆resolve, 冪等): 其後之連線與推送一律拒 → 核心結束全部會期(在途與外送中者落定、組裝與計時器清空) → 以關閉碼4001關閉全部連線(含尚在握手者; 至多等2秒完成關閉交握, 逾時強制中斷) → 關閉http伺服器(埠隨即可再監聽)</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>停止(恆resolve, 冪等): 其後之連線與推送一律拒, 核心結束全部會期(在途與外送中者落定、組裝與計時器清空; 以上於stop()返回之前完成, 其後不再發connChange、execute、clientPush) → 以關閉碼4001關閉全部連線(含尚在握手者; 至多等2秒完成關閉交握, 逾時強制中斷) → 關閉http伺服器(埠隨即可再監聽)</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line619">line 619</a>
+        <a href="WConverwsServer.mjs.html">WConverwsServer.mjs</a>, <a href="WConverwsServer.mjs.html#line641">line 641</a>
     </li></ul></dd>
     
 
@@ -1807,7 +1807,7 @@ wo.ready.then((ok) => {
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 07:34:43 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 03:22:55 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

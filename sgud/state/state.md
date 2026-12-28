@@ -1,6 +1,6 @@
 # w-conver-ws 狀態
 
-> 現況(2026-12-15,已改為「ws 轉接層＋共用核心 `w-conver-core`(≥ 1.0.2)」,協定 2,與 1.x 不互通).藍圖見 `sgud/rule/rulebook.md`(〈核心與傳輸之界線〉、T1～T9;1.x 之 S1～S8、R1～R10 已移除,新協定下之對照見該檔〈1.x 案之對照〉).同形之範例為 `w-conver-socketio`.
+> 現況(2026-12-29,`package.json` 版本 1.0.129,修正輪 cw1735 之改動晚於 1.0.129):「ws 轉接層＋共用核心 `w-conver-core`」,協定 2,與 1.x 不互通.`src` 匯入核心之 `SESSION_OPT_KEYS`,故所需核心為 1.0.13 以上(以 1.0.12 執行會於載入時失敗).藍圖見 `sgud/rule/rulebook.md`(〈核心與傳輸之界線〉、T1～T9;1.x 之 S1～S8、R1～R10 已移除,新協定下之對照見該檔〈1.x 案之對照〉).同形之範例為 `w-conver-socketio`.
 
 ## 現況
 
@@ -9,13 +9,13 @@
 | 核心(封套、分片、組裝、預算、握手、請求與回覆、推送、取消、逾時、資源上限、違規處置、監聽者隔離、診斷遮罩、序列化) | 由 `w-conver-core` 負責(本套件不提供轉出;`src/mergeSplitData.mjs`、`src/sendSplitData.mjs`、`src/genEeEmit.mjs` 已刪) | 核心 R-CR-xx | 核心之 `test/`;本套件以 `api-*` 與 `api-wiring` 經真實 ws 驗接線 |
 | 線上格式(三種二進位框:資料片、ack、控制框;兩端共用 `src/frame.mjs`) | 完成 | 〈線上格式〉 | `test/unit-frame.test.mjs`(手算之位元組向量)、`api-large`、`api-ack` |
 | 關閉碼表(1000、4001、4002、4003、4004,表外固定 4000)與用戶端之處置 | 完成 | 〈關閉碼〉 | `test/unit-frame.test.mjs`、`test/api-connection.test.mjs`(矩陣每一列) |
-| 轉接層:伺服端(自建 `http` 伺服器＋`ws` 升級、426、`ss.attach`、框 → 核心入口、`conn.sendChunk/sendControl/close/terminate`、心跳、`stop`) | 完成 | T1、T2、T7 | `test/api-wiring`、`api-lifecycle`、`api-connection`、`api-auth` |
-| 轉接層:用戶端(`getToken` → WebSocket、握手期限、hello、框 → 核心入口、重連與退避、心跳偵測、關閉碼處置、`close`) | 完成 | T1、T2、T4、T7、T8 | `test/api-wiring`、`api-connection`、`api-failure`、`api-large`、`api-browser-path` |
+| 轉接層:伺服端(自建 `http` 伺服器＋`ws` 升級、426、`ss.attach`、框 → 核心入口、`conn.sendChunk/sendControl/close/terminate`、心跳、`stop`〔返回之前會期即已停止,其後不再發事件〕) | 完成 | T1、T2、T7 | `test/api-wiring`、`api-lifecycle`、`api-connection`、`api-auth` |
+| 轉接層:用戶端(`getToken` → WebSocket、握手期限、hello、框 → 核心入口、重連與退避、心跳偵測、關閉碼處置、`close`;已發生之終止原因先定案再通知,通知內 `close()` 不改寫) | 完成 | T1、T2、T4、T7、T8 | `test/api-wiring`、`api-connection`、`api-failure`、`api-large`、`api-browser-path` |
 | 框守門(不合格之框 → 核心 `onViolation`,不自己計數;ws 層框錯誤伺服端發一次 `error('protocol error')`) | 完成 | T3 | `test/api-wiring`(T3)、`api-protocol-malformed` |
 | 中斷情形(伺服器停止、網路中斷、不會重連、握手被拒、協定錯誤/版本不合、`close`)之落定值與是否重連 | 完成 | T4 | `test/api-connection.test.mjs`、`api-wiring` |
 | 事件介面(`Evem`) | 完成 | T5 | `test/api-wiring.test.mjs`(T5)、`api-failure` |
-| 詞彙(reject 值、`error`、`connClose` 取核心 `ERR_CODES`) | 完成 | 〈失敗通道〉 | `test/api-failure`、`api-diag`、`api-connection` |
-| 身分:`getToken`(握手＋每請求)、`verifyConn`(握手＋每請求);權杖在 hello 之 `authorization`,不放網址 | 完成 | 〈身分驗證責任〉;核心 R-CR-09、R-CR-10 | `test/api-auth.test.mjs` |
+| 詞彙(reject 值、`error`、`connClose` 取核心 `ERR_CODES`);每一則 `error` 之前皆有同一字串之診斷輸出 | 完成 | 〈失敗通道〉 | `test/api-failure`、`api-diag`、`api-connection` |
+| 身分:`getToken`(握手＋每請求)、`verifyConn`(握手＋每請求);權杖在 hello 之 `authorization`,不放網址;hello 框逾 16384 位元組者同 `getToken` 失敗;`verifyConn` 每次收到 `query`、`headers` 之淺複本 | 完成 | 〈身分驗證責任〉;核心 R-CR-09、R-CR-10 | `test/api-auth.test.mjs` |
 | 推送(`pushAll`、`pushTo`、用戶端 `push`、`stop()` 後同一同步堆疊內之推送被拒) | 完成 | 〈推送〉 | `test/api-push.test.mjs` |
 | 上限與資源(單框 `chunkBytes + 128`、`maxMessageBytes`、名額、視窗、不協商壓縮) | 完成 | 〈上限與資源〉 | `test/api-large`、`api-protocol-malformed`、`unit-opt` |
 | 對端敵意輸入不使行程結束、不跨連線拼接、不寫入原型 | 完成 | 〈遠端輸入〉 | `test/api-protocol-malformed.test.mjs` |
@@ -23,18 +23,27 @@
 | 故障隔離(核心入口或傳輸物件非預期拋錯:不使行程結束、不跳過收尾、`stop()`/`close()` 仍 resolve) | 完成 | 〈故障隔離〉 | `test/api-fault.test.mjs` |
 | 重連退避(`reconnection*`)、握手期限(自建立 WebSocket 起算)、舊連線遲到事件丟棄 | 完成 | 〈用戶端傳輸〉、T1 | `test/api-connection`、`api-wiring` |
 | 瀏覽器分支(`w-websocket-client` 原生 `WebSocket`、`binaryType='arraybuffer'`) | 完成(以 Node 內建 `WebSocket` 於子行程驗,未開真瀏覽器) | 〈用戶端傳輸〉 | `test/api-browser-path.test.mjs` |
-| opt 讀取(`readSessionOpt` 後讀傳輸專屬鍵;`strSplitLength`、`token`、`maxPending`、`maxPayload` 已移除而同步拋錯) | 完成 | T8 | `test/unit-opt.test.mjs` |
+| opt 讀取(`readSessionOpt` 後讀傳輸專屬鍵;`strSplitLength`、`token`、`maxPending`、`maxPayload` 已移除而同步拋錯〔讀取拋錯者同給了值〕;`url`、`host`、`port` 給了而無效即同步拋錯;`heartbeatMs`、`reconnectionAttempts` 收數字字串;`debug` 時未宣告之鍵警告一次) | 完成 | T8 | `test/unit-opt.test.mjs` |
 | 建置入口匯出形式單一(Server／Client 只有 `default`);`dist/` 兩個 UMD 可載入並往返 | 完成;`toolg/gDistRollup.mjs` 之 `external`/`globals` 增 `http` | 〈進入檔〉、〈建置〉 | `test/unit-entry.test.mjs`、`test/api-dist.test.mjs` |
 | README(定位、與 `w-conver-socketio` 之差別、API、身分驗證責任、失敗通道、重連與關閉碼、線上格式、上限與資源、值之往返、Breaking changes、Upgrade Notes〈1.x → 2 對照表〉)、JSDoc、`srv.mjs`/`scla.mjs`/`web.html` | 完成 | — | — |
 
-測試:`test/` 18 個測試檔(`test/tools/` 為輔助),`npm test`(平行)396 passing、0 failing(2026-12-16;核心 `w-conver-core` 1.0.2).
+測試:`test/` 18 個測試檔(`test/tools/` 為輔助),`npm test`(平行).
 
-最近一次驗證:2026-12-26,`npm test` 400 passing、0 failing;程式未改,只升依賴:`ws` 8.23.4(該套件之安全修正)、`w-websocket-client` 1.0.121、`wsemi` 1.9.127.
+## 驗證紀錄(2026-12-29,修正輪 cw1735)
+
+- 全套 `npm test`:487 passing、0 failing(2026-12-29,以已安裝之 `w-conver-core` 1.0.13、`w-websocket-client` 1.0.125 執行).
+- 本輪之案對改前之 `src`:74 案轉紅;每一項修正單獨改回(本套件 27 項、核心 7 項)皆至少一案轉紅.
+- 機械變異(改動行,本套件 152 項):首輪殺 148;1 項補案後轉被殺,3 項為等價.
+- 選項解析之新舊對拍:412 組相同,10 組為刻意修正(連線目標無效即拋錯、數字字串、`opt` 不是一般物件).
+- 新舊互通(真實 WebSocket):四種組合各 58 筆紀錄全同,兩端 hello 位元組相同.
+- 已發布之 1.0.129 裝到新核心時,以其自己之測試驗:400 passing、0 failing(以核心 1.0.13 重驗其中不需真瀏覽器與產物者:392 passing、0 failing);w-runq-ws 1.0.132 配本版:431 passing、0 failing.
+- 於複本試建 `dist` 成功且無警告,外部依賴不變(`http`、`ws`);以該產物跑 `api-dist` 通過;jsdoc 產製無錯誤.
+- 下游 `w-runq-ws`、`w-conver-ws-client-webworker` 未以新版跑(採用時之配合見回饋 #22).
 
 ## 驗證紀錄(2026-12-15)
 
 - 外審(`sol`,`gpt-6.2-sol` high,唯讀,中性化之審查副本):提出 22 條,屬實並已處置者見下列;不採納者(監聽者於 `error` 內 `close()` 之終態、ws 層超長框 1009 不進核心、1.x 伺服端 `token`)與須他套件配合者(核心之 `getAuthorization` 失敗通知先後、版號)列於回饋與交付報告〈需裁示〉.
-  - 已修(`src/`):`terminate` 之重連與終止延至微任務(核心先完成本次斷線)、`reconnect-schedule` 之計時器先於觀察事件登記、用戶端心跳自建立計時器起算、hello 之 `heartbeatMs` 無效計一次違規、4001 且不會重連者依補正 7 終止、`stop()` 排乾含後到之連線、`decodeFrame` 拒收空碼或非 ASCII 之拒收 ack、`encodeAck` 非 ASCII 改固定詞彙、`encodeControl` 驗形狀、用戶端 `url` 含 `#` 取預設.
+  - 已修(`src/`):`terminate` 之重連與終止延至微任務(核心先完成本次斷線)、`reconnect-schedule` 之計時器先於觀察事件登記、用戶端心跳自建立計時器起算、hello 之 `heartbeatMs` 無效計一次違規、4001 且不會重連者依補正 7 終止、`stop()` 排乾含後到之連線、`decodeFrame` 拒收空碼或非 ASCII 之拒收 ack、`encodeAck` 非 ASCII 改固定詞彙、`encodeControl` 驗形狀、用戶端 `url` 含 `#` 者於 opt 處擋下(現為建構時拋錯).
   - 已補測試/文件/示範:見 `test/api-connection`(ack 逾時兩案、4001 不重連、`close()` 於觀察回調內、心跳 8 案)、`test/api-lifecycle`(同一 Promise、排乾含後到者、升級進行中 `close()`)、`unit-frame`、`unit-opt`;README、JSDoc、`scla.mjs`、`web.html`.
 - 一次性互通實測(`w-conver-ws@1.0.117` ↔ 本版,迴環):兩端不崩潰、錯誤明確、退避生效;見交付報告.
 - `dist/` 兩個 UMD 以 CJS 載入、Node 端與假瀏覽器分支(原生 `WebSocket`)各完成往返;`srv.mjs`＋`scla.mjs` 實跑;`web.html` 內嵌腳本以 Node 模擬驗(未開真瀏覽器).

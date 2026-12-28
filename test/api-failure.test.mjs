@@ -1,5 +1,6 @@
 import assert from 'assert'
 import { startServer, newClient, openClient, waitEvent, createTracker } from './tools/harness.mjs'
+import { getFreePort } from './tools/net.mjs'
 import { ERR_CODES } from 'w-conver-core/src/WConvercr.mjs'
 
 
@@ -49,11 +50,15 @@ describe('api-failure', function() {
 
     it('一個監聽者拋錯、另一個以pm.resolve落定: 以落定者為準', async function() {
         let { s, c } = await pair()
+        let n = 0
         s.wo.on('execute', () => {
+            n += 1
             throw new Error('x')
         })
         s.wo.on('execute', (func, input, pm) => pm.resolve('fine'))
         assert.strictEqual(await c.wo.execute('f', 1), 'fine')
+        assert.strictEqual(n, 1, '會拋錯之監聽者確實被呼叫')
+        assert.deepStrictEqual(s.errors, ['listener threw'])
     })
 
     it('pm多次落定: 以第一次為準(其後之resolve、reject皆被忽略)', async function() {
@@ -108,6 +113,49 @@ describe('api-failure', function() {
             await assert.rejects(c.wo.push(v), (e) => e === 'invalid input: must be serializable')
         }
         assert.strictEqual(await c.wo.execute('f', 'ok'), 'ok')
+    })
+
+    it('資料於呼叫當下即編碼: execute、push(已連線與連線前)、pushAll、pushTo、pm.resolve返回後改動原物件, 對端收到者仍為呼叫當下之內容', async function() {
+        let s = tr.server(await startServer())
+        let gots = []
+        s.wo.on('execute', (func, input, pm) => {
+            let out = { back: input.n }
+            pm.resolve(out)
+            out.back = 'changed'
+        })
+        s.wo.on('clientPush', (data) => gots.push(data.n))
+        let c = tr.client(newClient(s.url))
+        let sent = [1, 2, 3, 4, 5, 6].map((n) => ({ n }))
+        let offline = [c.wo.execute('f', sent[0]), c.wo.push(sent[1])] //連線前: 排隊
+        sent[0].n = sent[1].n = 'changed'
+        assert.deepStrictEqual(await Promise.all(offline), [{ back: 1 }, undefined])
+        let online = [c.wo.execute('f', sent[2]), c.wo.push(sent[3])]
+        sent[2].n = sent[3].n = 'changed'
+        assert.deepStrictEqual(await Promise.all(online), [{ back: 3 }, undefined])
+        assert.deepStrictEqual(gots, [2, 4])
+        let pushed = []
+        c.wo.on('serverPush', (data) => pushed.push(data.n))
+        let [id] = s.conn.ids
+        let ps = [s.wo.pushAll(sent[4]), s.wo.pushTo(id, sent[5])]
+        sent[4].n = sent[5].n = 'changed'
+        await Promise.all(ps)
+        assert.deepStrictEqual(pushed, [5, 6])
+    })
+
+    it('不可序列化之輸入於連線前(排隊中)亦於呼叫當下即拒收, 不待連線', async function() {
+        let port = await getFreePort() //無人監聽
+        let c = tr.client(newClient(`ws://127.0.0.1:${port}`, { reconnectionDelay: 60000, reconnectionDelayMax: 60000 }))
+        let circ = {}
+        circ.a = circ
+        for (let fn of [() => c.wo.execute('f', circ), () => c.wo.push(circ), () => c.wo.execute('f', 1n)]) {
+            let r = 'pending'
+            fn().catch((e) => {
+                r = e
+            })
+            await null
+            await null
+            assert.strictEqual(r, 'invalid input: must be serializable')
+        }
     })
 
     it('不可序列化之輸出(BigInt): 用戶端reject invalid output, 連線與伺服器不受影響', async function() {
@@ -183,7 +231,7 @@ describe('api-failure', function() {
         c.wo.removeAllListeners('error')
         s.wo.removeAllListeners('error')
         await waitEvent(c.wo, 'connOpen')
-        let { wireClient } = await import('./tools/peer.mjs')
+        let { wireClient, startFake } = await import('./tools/peer.mjs')
         let p = await wireClient(s.port)
         tr.onEnd(() => p.terminate())
         for (let i = 0; i < 3; i++) {
@@ -191,7 +239,19 @@ describe('api-failure', function() {
         }
         let ci = await p.waitClose()
         assert.strictEqual(ci.code, 4003)
+        assert.ok(s.logs.some((l) => l.label === 'protocol error'), '伺服端確實走到發error之處')
         assert.strictEqual(await c.wo.execute('f', 1).catch((e) => e), 'no handler')
+        //用戶端: 對端以4003關閉
+        let f = await startFake(() => {})
+        tr.onEnd(() => f.close())
+        let c2 = tr.client(newClient(f.url))
+        c2.wo.removeAllListeners('error')
+        await waitEvent(c2.wo, 'connOpen')
+        let closed = waitEvent(c2.wo, 'connClose')
+        f.conns[0].close(4003, 'protocol error')
+        await closed
+        assert.ok(c2.logs.some((l) => l.label === 'protocol error'), '用戶端確實走到發error之處')
+        assert.strictEqual(await c2.wo.execute('f', 1).catch((e) => e), 'protocol error')
     })
 
     it('名額: maxInflightPerConn為2時, 兩個執行中之請求之後第3個reject too many pending, 其餘照常; 釋放後可再呼叫', async function() {

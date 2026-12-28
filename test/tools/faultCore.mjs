@@ -1,6 +1,6 @@
 //測試專用之核心替身(接縫): 轉出w-conver-core之會期建構, 回傳物件之每個函數可依fault()之設定改為同步拋錯, 用以驗證轉接層對「核心入口非預期拋錯」之處置.
 //只由faultLoad.mjs以模組解析掛鉤換給帶'?wcvfault'之src模組, 不影響其他測試與src之公開行為
-import { readSessionOpt, createServerSession as realServer, createClientSession as realClient } from 'w-conver-core/src/WConvercr.mjs'
+import { readSessionOpt, SESSION_OPT_KEYS, createServerSession as realServer, createClientSession as realClient } from 'w-conver-core/src/WConvercr.mjs'
 
 
 //faults, 名稱 → { left: 尚可拋錯次數, hits: 已拋錯次數 }
@@ -65,4 +65,4 @@ function createClientSession(o) {
 }
 
 
-export { readSessionOpt, createServerSession, createClientSession, fault, clearFaults }
+export { readSessionOpt, SESSION_OPT_KEYS, createServerSession, createClientSession, fault, clearFaults }

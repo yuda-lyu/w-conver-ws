@@ -199,6 +199,85 @@ describe('api-lifecycle', function() {
             assert.strictEqual(s.wo.stop(), a)
         })
 
+        it('stop()於觀察通知(核心之stop事件)內再呼叫者得同一個Promise物件; stop事件於stop()返回之前即已發出, 其時推送已被拒', async function() {
+            let ref = {}
+            let inner = []
+            let s = await srv({
+                onTrace: (e) => {
+                    if (e.type === 'stop') {
+                        inner.push(ref.wo.stop())
+                        ref.push = Promise.allSettled([ref.wo.pushAll(1), ref.wo.pushTo(ref.id, 1)])
+                    }
+                },
+            })
+            ref.wo = s.wo
+            tr.client(await openClient(s.url, { reconnection: false }))
+            ref.id = (await waitConns(s, (x) => x.length === 1))[0]
+            let pm = s.wo.stop()
+            assert.strictEqual(inner.length, 1, 'stop事件於stop()返回之前發出, 恰一次')
+            assert.strictEqual(inner[0], pm)
+            assert.deepStrictEqual(await ref.push, [{ status: 'rejected', reason: 'disconnected' }, { status: 'rejected', reason: 'disconnected' }])
+            await pm
+        })
+
+        //驗證結果之處理排在stop()之前或之後, 相差僅數個微任務: 逐一試各相對位置, 皆不得於stop()返回之後才公告連線或派發請求
+        for (let phase of ['connect', 'execute', 'push']) {
+            it(`stop()返回之前會期即已停止: verifyConn(${phase})之結果於前後數個微任務內到達者, 其後不再發connChange、execute、clientPush`, async function() {
+                for (let n = 0; n <= 4; n++) {
+                    let gate = null
+                    let waiting = null
+                    let asked = new Promise((resolve) => {
+                        waiting = resolve
+                    })
+                    let s = await srv({
+                        verifyConn: ({ apiType }) => {
+                            if (apiType !== phase) {
+                                return true
+                            }
+                            return new Promise((resolve) => {
+                                gate = resolve
+                                waiting()
+                            })
+                        },
+                    })
+                    let stopped = false
+                    let after = []
+                    let before = 0
+                    for (let ev of ['connChange', 'execute', 'clientPush']) {
+                        s.wo.on(ev, () => {
+                            if (stopped) {
+                                after.push(ev)
+                            }
+                            else {
+                                before += 1
+                            }
+                        })
+                    }
+                    let c = tr.client(newClient(s.url, { reconnection: false }))
+                    let call = null
+                    if (phase !== 'connect') {
+                        await waitEvent(c.wo, 'connOpen')
+                        call = (phase === 'execute' ? c.wo.execute('f', 1) : c.wo.push(1)).then(() => 'resolved', (e) => e)
+                    }
+                    await asked
+                    gate(true)
+                    for (let i = 0; i < n; i++) {
+                        await null
+                    }
+                    let pm = s.wo.stop()
+                    stopped = true
+                    await pm
+                    assert.deepStrictEqual(after, [], `${phase}, stop()於放行後第${n}個微任務呼叫`)
+                    if (n === 4) {
+                        assert.ok(before >= (phase === 'connect' ? 1 : 2), '對照: 放行後夠久才停止者確實派發(替身與監聽有效)')
+                    }
+                    if (call !== null && n === 0) {
+                        assert.strictEqual(await call, 'disconnected by server')
+                    }
+                }
+            })
+        }
+
         it('排乾期間才升級完成之連線亦以4001關閉並納入排乾: 兩條皆不回關閉框 → stop-drain-timeout之count為2, 兩者皆收到4001', async function() {
             let s = await srv()
             let a = await rawClient(s.port)

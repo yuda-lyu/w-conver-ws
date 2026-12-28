@@ -1,4 +1,5 @@
 import assert from 'assert'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import WConverwsServer from '../src/WConverwsServer.mjs'
 import WConverwsClient from '../src/WConverwsClient.mjs'
 
@@ -24,6 +25,17 @@ function withWarns(fn) {
         console.warn = ori
     }
     return warns
+}
+
+
+//thrower, 只有一個鍵而讀取即拋錯之opt
+function thrower(k) {
+    return Object.defineProperty({}, k, {
+        enumerable: true,
+        get() {
+            throw new Error('boom')
+        },
+    })
 }
 
 
@@ -63,10 +75,116 @@ describe('unit-opt', function() {
             assert.strictEqual(CP({ reconnectionDelay: 200 }).reconnectionDelayMax, 5000)
         })
 
-        it('opt為undefined、null、陣列、字串、數字時同為預設(不拋錯)', function() {
-            for (let v of [undefined, null, [], 'x', 5, true]) {
+        it('opt為undefined、null時同為預設(不拋錯)', function() {
+            for (let v of [undefined, null]) {
                 assert.strictEqual(SP(v).port, 8080)
                 assert.strictEqual(CP(v).url, 'ws://localhost:8080')
+            }
+        })
+    })
+
+    describe('連線目標(port、host、url): 給了而無效即同步拋錯, 不連往預設之位址(dspec〈輸入參數之檢測機制〉之連線目標)', function() {
+
+        let MSG_PORT = 'invalid opt.port: must be an integer from 0 to 65535'
+        let MSG_HOST = 'invalid opt.host: must be a non-blank string'
+        let MSG_URL = 'invalid opt.url: must be a ws: or wss: URL string without a fragment'
+
+        it('未給(undefined、null)者用預設; 有效值照用', function() {
+            for (let v of [undefined, null]) {
+                assert.strictEqual(SP({ port: v }).port, 8080)
+                assert.strictEqual(SP({ host: v }).host, '127.0.0.1')
+                assert.strictEqual(CP({ url: v }).url, 'ws://localhost:8080')
+            }
+            for (let [v, want] of [[0, 0], [65535, 65535], ['8123', 8123], ['0', 0]]) {
+                assert.strictEqual(SP({ port: v }).port, want, String(v))
+            }
+            for (let v of ['0.0.0.0', '::1', 'localhost']) {
+                assert.strictEqual(SP({ host: v }).host, v)
+            }
+            for (let v of ['wss://example.com/x?y=1', 'ws://127.0.0.1:9', 'ws://127.0.0.1:9/x?y=1&z=%23']) {
+                assert.strictEqual(CP({ url: v }).url, v)
+            }
+        })
+
+        for (let v of [-1, 65536, 1.5, NaN, Infinity, 'abc', '', '1.5', {}, [], true]) {
+            it(`伺服器 port 為 ${JSON.stringify(v) || String(v)}(${typeof v}, ${String(v)}): 拋 ${MSG_PORT}`, function() {
+                assert.throws(() => SP({ port: v }), { message: MSG_PORT })
+                assert.throws(() => new WConverwsServer({ port: v }), { message: MSG_PORT })
+            })
+        }
+
+        for (let v of ['', '   ', '\t', 5, 0, false, {}, []]) {
+            it(`伺服器 host 為 ${JSON.stringify(v)}: 拋 ${MSG_HOST}`, function() {
+                assert.throws(() => SP({ port: 0, host: v }), { message: MSG_HOST })
+                assert.throws(() => new WConverwsServer({ port: 0, host: v }), { message: MSG_HOST })
+            })
+        }
+
+        for (let v of ['http://x', 'https://x', '/x', 'x', '', '   ', 'ftp://x', 'ws://localhost:8080/#demo', 'wss://example.com#', 5, 0, false, {}, []]) {
+            it(`用戶端 url 為 ${JSON.stringify(v)}: 拋 ${MSG_URL}`, function() {
+                assert.throws(() => CP({ url: v }), { message: MSG_URL })
+                assert.throws(() => new WConverwsClient({ url: v }), { message: MSG_URL })
+            })
+        }
+
+        it('讀取拋錯者同給了而無效', function() {
+            assert.throws(() => SP(thrower('port')), { message: MSG_PORT })
+            assert.throws(() => SP(thrower('host')), { message: MSG_HOST })
+            assert.throws(() => CP(thrower('url')), { message: MSG_URL })
+        })
+
+        it('opt本身給了而非一般物件(陣列、字串、數字、布林、類別實例): 無從得知連線目標, 拋 invalid opt: must be a readable object', function() {
+            class Opt {}
+            for (let v of [[], 'x', 5, true, new Map(), new Opt()]) {
+                for (let fn of [SP, CP, (o) => new WConverwsServer(o), (o) => new WConverwsClient(o)]) {
+                    assert.throws(() => fn(v), { message: 'invalid opt: must be a readable object' })
+                }
+            }
+        })
+
+        it('拋錯之訊息不含給定之值; 與debug無關且不另輸出警告', function() {
+            let secret = 'SECRET-tgt-1'
+            let warns = withWarns(() => {
+                for (let debug of [false, true]) {
+                    for (let fn of [() => SP({ debug, port: secret }), () => SP({ debug, host: { secret } }), () => CP({ debug, url: `http://${secret}` })]) {
+                        assert.throws(fn, (e) => /^invalid opt\.(port|host|url): must be /.test(e.message) && !e.message.includes(secret))
+                    }
+                }
+            })
+            assert.deepStrictEqual(warns, [])
+        })
+
+        it('拋錯先於任何副作用: 不監聽、不建立連線、不取權杖', async function() {
+            let net = (await import('net')).default
+            let n = { listen: 0, connect: 0, token: 0 }
+            let ori = { listen: net.Server.prototype.listen, connect: net.Socket.prototype.connect }
+            for (let [obj, k] of [[net.Server.prototype, 'listen'], [net.Socket.prototype, 'connect']]) {
+                obj[k] = function(...a) {
+                    n[k] += 1
+                    return ori[k].apply(this, a)
+                }
+            }
+            try {
+                assert.throws(() => new WConverwsServer({ port: 'x' }))
+                assert.throws(() => new WConverwsServer({ port: 0, host: ' ' }))
+                assert.throws(() => new WConverwsClient({
+                    url: 'x',
+                    getToken: () => {
+                        n.token += 1
+                        return ''
+                    }
+                }))
+                await new Promise((resolve) => setImmediate(resolve))
+                assert.deepStrictEqual(n, { listen: 0, connect: 0, token: 0 })
+                //對照: 同一組替身於有效之opt下確實量得到
+                let wo = new WConverwsServer({ port: 0 })
+                assert.strictEqual(await wo.ready, true)
+                await wo.stop()
+                assert.strictEqual(n.listen, 1)
+            }
+            finally {
+                net.Server.prototype.listen = ori.listen
+                net.Socket.prototype.connect = ori.connect
             }
         })
     })
@@ -88,6 +206,11 @@ describe('unit-opt', function() {
                 SP({ [k]: null })
                 CP({ [k]: undefined })
                 CP({ [k]: null })
+            })
+            it(`兩端: ${k}讀取拋錯者視為給了值, 拋同一訊息(有此鍵而讀不出, 不當成未給)`, function() {
+                let msg = `invalid opt.${k}: removed, use opt.${use}`
+                assert.throws(() => SP(thrower(k)), { message: msg })
+                assert.throws(() => CP(thrower(k)), { message: msg })
             })
         }
 
@@ -130,44 +253,14 @@ describe('unit-opt', function() {
 
     describe('無效值: 取預設, 不拋錯', function() {
 
-        it('伺服器 port: 非0～65535整數者取8080; 數字字串與0可用', function() {
-            for (let v of [-1, 65536, 1.5, NaN, Infinity, 'abc', '', '1.5', {}, [], true]) {
-                assert.strictEqual(SP({ port: v }).port, 8080, String(v))
+        it('伺服器 heartbeatMs: 0或1000～600000整數, 數字字串轉為數值; 其餘(含讀取拋錯)取30000', function() {
+            for (let [v, want] of [[0, 0], [1000, 1000], [600000, 600000], ['0', 0], ['1000', 1000], ['5000', 5000], ['600000', 600000]]) {
+                assert.strictEqual(SP({ heartbeatMs: v }).heartbeatMs, want, `${typeof v} ${v}`)
             }
-            assert.strictEqual(SP({ port: 0 }).port, 0)
-            assert.strictEqual(SP({ port: 65535 }).port, 65535)
-            assert.strictEqual(SP({ port: '8123' }).port, 8123)
-        })
-
-        it('伺服器 host: 非空字串才用', function() {
-            assert.strictEqual(SP({ host: '0.0.0.0' }).host, '0.0.0.0')
-            for (let v of ['', 5, null, {}, true]) {
-                assert.strictEqual(SP({ host: v }).host, '127.0.0.1')
+            for (let v of [-1, 1, 999, 600001, 1.5, NaN, Infinity, '-1', '1', '999', '600001', '1.5', 'abc', '', null, {}, true]) {
+                assert.strictEqual(SP({ heartbeatMs: v }).heartbeatMs, 30000, `${typeof v} ${v}`)
             }
-        })
-
-        it('伺服器 heartbeatMs: 0或1000～600000整數; 其餘取30000', function() {
-            assert.strictEqual(SP({ heartbeatMs: 0 }).heartbeatMs, 0)
-            assert.strictEqual(SP({ heartbeatMs: 1000 }).heartbeatMs, 1000)
-            assert.strictEqual(SP({ heartbeatMs: 600000 }).heartbeatMs, 600000)
-            for (let v of [-1, 1, 999, 600001, 1.5, NaN, Infinity, '2000', null, {}]) {
-                assert.strictEqual(SP({ heartbeatMs: v }).heartbeatMs, 30000, String(v))
-            }
-        })
-
-        it('用戶端 url: 須為ws:/wss:絕對網址; http:、相對、空、非字串取預設', function() {
-            assert.strictEqual(CP({ url: 'wss://example.com/x?y=1' }).url, 'wss://example.com/x?y=1')
-            assert.strictEqual(CP({ url: 'ws://127.0.0.1:9' }).url, 'ws://127.0.0.1:9')
-            for (let v of ['http://x', 'https://x', '/x', 'x', '', 5, null, {}, 'ftp://x']) {
-                assert.strictEqual(CP({ url: v }).url, 'ws://localhost:8080', String(v))
-            }
-        })
-
-        it('用戶端 url: 含片段(#)者取預設(ws規範之網址不得帶片段, 底層會拒), 含?之查詢字串不受影響', function() {
-            for (let v of ['ws://localhost:8080/#demo', 'ws://127.0.0.1:9/x?y=1#z', 'wss://example.com#']) {
-                assert.strictEqual(CP({ url: v }).url, 'ws://localhost:8080', v)
-            }
-            assert.strictEqual(CP({ url: 'ws://127.0.0.1:9/x?y=1&z=%23' }).url, 'ws://127.0.0.1:9/x?y=1&z=%23')
+            assert.strictEqual(SP(thrower('heartbeatMs')).heartbeatMs, 30000)
         })
 
         it('用戶端 reconnection: 只收布林', function() {
@@ -177,12 +270,14 @@ describe('unit-opt', function() {
             }
         })
 
-        it('用戶端 reconnectionAttempts: 非負整數或Infinity; 0可用', function() {
-            assert.strictEqual(CP({ reconnectionAttempts: 0 }).reconnectionAttempts, 0)
-            assert.strictEqual(CP({ reconnectionAttempts: 3 }).reconnectionAttempts, 3)
-            for (let v of [-1, 1.5, NaN, '3', null, {}]) {
-                assert.strictEqual(CP({ reconnectionAttempts: v }).reconnectionAttempts, Infinity, String(v))
+        it('用戶端 reconnectionAttempts: 非負整數(0可用)或Infinity, 數字字串轉為數值; 其餘(含讀取拋錯)取Infinity', function() {
+            for (let [v, want] of [[0, 0], [3, 3], ['0', 0], ['3', 3], [Infinity, Infinity]]) {
+                assert.strictEqual(CP({ reconnectionAttempts: v }).reconnectionAttempts, want, `${typeof v} ${v}`)
             }
+            for (let v of [-1, 1.5, NaN, -Infinity, '-1', '1.5', 'x', '', null, {}, true]) {
+                assert.strictEqual(CP({ reconnectionAttempts: v }).reconnectionAttempts, Infinity, `${typeof v} ${v}`)
+            }
+            assert.strictEqual(CP(thrower('reconnectionAttempts')).reconnectionAttempts, Infinity)
         })
 
         it('用戶端 reconnectionDelay ≥ 100、reconnectionDelayMax ≥ delay(上限2147483647)、randomizationFactor 0～1', function() {
@@ -258,22 +353,15 @@ describe('unit-opt', function() {
             assert.strictEqual(JSON.stringify(copt), JSON.stringify({ url: 'ws://127.0.0.1:1', reconnection: false }))
         })
 
-        it('讀取即拋錯之opt(getter拋錯)不使解析崩潰於轉接層之外(同核心之處置: 取預設)', function() {
-            let o = {}
-            Object.defineProperty(o, 'port', {
-                enumerable: true,
-                get() {
-                    throw new Error('boom')
-                }
-            })
-            Object.defineProperty(o, 'url', {
-                enumerable: true,
-                get() {
-                    throw new Error('boom')
-                }
-            })
-            assert.strictEqual(SP(o).port, 8080)
-            assert.strictEqual(CP(o).url, 'ws://localhost:8080')
+        it('連線目標與已移除之鍵以外之鍵讀取拋錯者取預設(同核心之處置), 不使解析拋錯', function() {
+            let ds = SP()
+            let dc = CP()
+            for (let k of ['heartbeatMs', 'chunkBytes', 'window']) {
+                assert.strictEqual(SP(thrower(k))[k], ds[k], k)
+            }
+            for (let k of ['reconnection', 'reconnectionAttempts', 'reconnectionDelay', 'reconnectionDelayMax', 'randomizationFactor', 'timeout']) {
+                assert.strictEqual(CP(thrower(k))[k], dc[k], k)
+            }
         })
     })
 
@@ -282,36 +370,78 @@ describe('unit-opt', function() {
         it('opt.debug為true時, 傳輸專屬鍵(兩端各鍵)無效者各警告一次, 訊息逐字為「必須為何種值、採用之預設」且不含給定之值', function() {
             //警告每個(標籤, 鍵)於同一行程只出一次, 故本案一次觸發全部傳輸專屬鍵並逐字比對(各鍵之說明與預設文字各為一個變異點)
             let secret = 'SECRET-zzz'
+            getOptReader.resetWarned()
             let warns = withWarns(() => {
-                SP({ debug: true, port: secret, host: 5, heartbeatMs: -7 })
-                CP({ debug: true, url: secret, reconnection: secret, reconnectionAttempts: secret, reconnectionDelay: -7, reconnectionDelayMax: secret, randomizationFactor: secret })
+                SP({ debug: true, heartbeatMs: -7 })
+                CP({ debug: true, reconnection: secret, reconnectionAttempts: secret, reconnectionDelay: -7, reconnectionDelayMax: secret, randomizationFactor: secret })
             })
             for (let w of warns) {
                 assert.ok(!w.includes(secret), w)
                 assert.ok(!w.includes('-7'), w)
             }
             let expected = [
-                '[w-conver-ws server] invalid opt.port: must be an integer from 0 to 65535, using default 8080',
-                `[w-conver-ws server] invalid opt.host: must be a non-empty string, using default '127.0.0.1'`,
                 '[w-conver-ws server] invalid opt.heartbeatMs: must be an integer: 0 (disabled) or from 1000 to 600000, using default 30000',
-                `[w-conver-ws client] invalid opt.url: must be a ws: or wss: URL string, using default 'ws://localhost:8080'`,
                 '[w-conver-ws client] invalid opt.reconnection: must be a boolean, using default true',
                 '[w-conver-ws client] invalid opt.reconnectionAttempts: must be a non-negative integer or Infinity, using default Infinity',
                 '[w-conver-ws client] invalid opt.reconnectionDelay: must be an integer from 100 to 2147483647, using default 1000',
                 '[w-conver-ws client] invalid opt.reconnectionDelayMax: must be an integer from reconnectionDelay to 2147483647, using default 5000',
                 '[w-conver-ws client] invalid opt.randomizationFactor: must be a number from 0 to 1, using default 0.5',
             ]
-            for (let e of expected) {
-                assert.ok(warns.includes(e), `缺警告: ${e}\n實得:\n${warns.join('\n')}`)
-            }
+            assert.deepStrictEqual([...warns].sort(), [...expected].sort())
+        })
+
+        it('heartbeatMs為1～999(整數而在兩段有效範圍之間)者同樣警告一次, 訊息與其他無效值相同', function() {
+            getOptReader.resetWarned()
+            let warns = withWarns(() => {
+                assert.strictEqual(SP({ debug: true, heartbeatMs: 999 }).heartbeatMs, 30000)
+            })
+            assert.deepStrictEqual(warns, ['[w-conver-ws server] invalid opt.heartbeatMs: must be an integer: 0 (disabled) or from 1000 to 600000, using default 30000'])
+        })
+
+        it('有效值(含數字字串、0、Infinity)不警告', function() {
+            getOptReader.resetWarned()
+            let warns = withWarns(() => {
+                SP({ debug: true, port: '0', host: 'localhost', heartbeatMs: '5000' })
+                SP({ debug: true, heartbeatMs: 0 })
+                CP({ debug: true, url: 'ws://127.0.0.1:9', reconnectionAttempts: '3', reconnection: false })
+                CP({ debug: true, reconnectionAttempts: Infinity })
+            })
+            assert.deepStrictEqual(warns, [])
         })
 
         it('未開debug者不警告', function() {
+            getOptReader.resetWarned()
             let warns = withWarns(() => {
-                SP({ port: 'x' })
-                CP({ url: 'x' })
+                SP({ heartbeatMs: 'x', prot: 1 })
+                CP({ reconnection: 'x', reconnect: 1 })
             })
             assert.strictEqual(warns.length, 0)
+        })
+
+        it('拼錯(未宣告)之鍵: 兩端各警告一次, 只列鍵名不含值; 他端專屬之鍵同為未宣告', function() {
+            getOptReader.resetWarned()
+            let warns = withWarns(() => {
+                SP({ debug: true, prot: 'SECRET-a', url: 'ws://x' })
+                CP({ debug: true, reconnect: 'SECRET-b', port: 1 })
+            })
+            assert.deepStrictEqual(warns, [
+                '[w-conver-ws server] invalid opt.prot: unknown option, ignored',
+                '[w-conver-ws server] invalid opt.url: unknown option, ignored',
+                '[w-conver-ws client] invalid opt.reconnect: unknown option, ignored',
+                '[w-conver-ws client] invalid opt.port: unknown option, ignored',
+            ])
+        })
+
+        it('全部可用之鍵(含核心所讀者)與值為undefined、null之已移除之鍵皆不被當成未宣告', function() {
+            getOptReader.resetWarned()
+            let all = (keys, v) => Object.fromEntries([...keys.filter((k) => k !== 'debug').map((k) => [k, v]), ['debug', true]])
+            let warns = withWarns(() => {
+                for (let v of [undefined, null]) {
+                    SP(all([...SERVER_KEYS, 'strSplitLength', 'maxPending', 'maxPayload'], v))
+                    CP(all([...CLIENT_KEYS, 'strSplitLength', 'token', 'maxPending', 'maxPayload'], v))
+                }
+            })
+            assert.deepStrictEqual(warns, [])
         })
     })
 
