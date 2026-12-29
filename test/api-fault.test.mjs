@@ -415,6 +415,29 @@ describe('api-fault', function() {
             await c.wo.close()
         })
 
+        it('永久關閉之核心入口拋錯, 而於其紀錄函數內同步close(): 排隊中之呼叫以原終態落定而非closed', async function() {
+            for (let [at, label, exp, o] of [
+                ['cs.onDenied', 'denied failed', 'permission denied', { srv: { verifyConn: () => false } }],
+                ['cs.shutdown', 'shutdown failed', 'getToken failed', { cli: { getToken: () => 'x'.repeat(20000) } }],
+            ]) {
+                let s = await srv(o.srv)
+                let f = fault(at)
+                let c = null
+                let n = 0
+                c = cli(s.url, {
+                    ...o.cli,
+                    funLog: (l) => {
+                        if (l === label && n === 0) {
+                            n++
+                            c.wo.close()
+                        }
+                    }
+                })
+                await assert.rejects(c.wo.execute('add', {}), (err) => err === exp)
+                assert.deepStrictEqual([f.hits, n], [1, 1], at)
+            }
+        })
+
         it('收到4003時核心emit拋錯: 仍永久關閉, 在途呼叫以protocol error落定', async function() {
             let f0 = await fake((p) => {
                 p.waitFrame((x) => x.kind === 'chunk').then(() => p.close(4003, 'protocol error'), () => {})

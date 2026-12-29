@@ -398,6 +398,16 @@ describe('unit-opt', function() {
             assert.deepStrictEqual(warns, ['[w-conver-ws server] invalid opt.heartbeatMs: must be an integer: 0 (disabled) or from 1000 to 600000, using default 30000'])
         })
 
+        it('heartbeatMs之各種無效值於同一行程合計只警告一次(兩段有效範圍之間者與其他無效值共用)', function() {
+            getOptReader.resetWarned()
+            let warns = withWarns(() => {
+                for (let v of [500, -1, 600001, 'abc', 999, 1.5]) {
+                    assert.strictEqual(SP({ debug: true, heartbeatMs: v }).heartbeatMs, 30000)
+                }
+            })
+            assert.strictEqual(warns.length, 1)
+        })
+
         it('有效值(含數字字串、0、Infinity)不警告', function() {
             getOptReader.resetWarned()
             let warns = withWarns(() => {

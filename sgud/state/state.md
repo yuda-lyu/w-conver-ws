@@ -1,6 +1,6 @@
 # w-conver-ws 狀態
 
-> 現況(2026-12-29,`package.json` 版本 1.0.129,修正輪 cw1735 之改動晚於 1.0.129):「ws 轉接層＋共用核心 `w-conver-core`」,協定 2,與 1.x 不互通.`src` 匯入核心之 `SESSION_OPT_KEYS`,故所需核心為 1.0.13 以上(以 1.0.12 執行會於載入時失敗).藍圖見 `sgud/rule/rulebook.md`(〈核心與傳輸之界線〉、T1～T9;1.x 之 S1～S8、R1～R10 已移除,新協定下之對照見該檔〈1.x 案之對照〉).同形之範例為 `w-conver-socketio`.
+> 現況(2026-12-29,`package.json` 版本 1.0.130;`heartbeatMs` 之警告合併為每行程一次晚於 1.0.130):「ws 轉接層＋共用核心 `w-conver-core`」,協定 2,與 1.x 不互通.`src` 匯入核心之 `SESSION_OPT_KEYS`,故所需核心為 1.0.13 以上(以 1.0.12 執行會於載入時失敗).藍圖見 `sgud/rule/rulebook.md`(〈核心與傳輸之界線〉、T1～T9;1.x 之 S1～S8、R1～R10 已移除,新協定下之對照見該檔〈1.x 案之對照〉).同形之範例為 `w-conver-socketio`.
 
 ## 現況
 
