@@ -269,9 +269,15 @@ await wos.stop()
 - **伺服端同時連線數沒有上限**:本套件不限制同時接受之連線數.上列各上限多為每連線之預算,全部連線共用者只有組裝中位元組(`maxPendingBytesTotal`);對外公開之服務須於上層(反向代理、防火牆等)限制連線數.
 
 ### 值之往返
-序列化規則依核心(wsemi obj2u8arr):`0`、`false`、`''`、`null`、`{}`、`[]`與`Uint8Array`(直接、為物件屬性值或陣列元素)原樣往返;值為`undefined`之鍵消失;`NaN`、`±Infinity`成`null`;`-0`成`0`;`Date`成ISO字串;`Error`成`'Error: 訊息'`;`BigInt`與循環參照為`'invalid input: must be serializable'`(伺服端回覆與推送為`'invalid output: must be serializable'`).轉接層不另作轉換.
+序列化規則依核心(wsemi obj2u8arr):`0`、`false`、`''`、`null`、`{}`、`[]`與各種型別陣列、`DataView`、`Buffer`、`ArrayBuffer`(直接、為物件屬性值或陣列元素)以原種類往返(`Buffer`於瀏覽器得`Uint8Array`;兩端皆須為晚於1.0.131之版本,較舊者只有`Uint8Array`、`Uint16Array`、`ArrayBuffer`如此);值為`undefined`之鍵消失;`NaN`、`±Infinity`成`null`;`-0`成`0`;`Date`成ISO字串;`Error`成`'Error: 訊息'`;`BigInt`與循環參照為`'invalid input: must be serializable'`(伺服端回覆與推送為`'invalid output: must be serializable'`).轉接層不另作轉換.
 
 ## Breaking changes
+
+### 晚於1.0.131之版本(線上格式不變,與先前之協定2版本互通)
+
+| 項目 | 改前 | 改後 | 使用端該怎麼改 |
+|---|---|---|---|
+| 資料內之型別陣列(`Uint8Array`以外)、`DataView`、`Buffer` | 收到者為一般物件(`Buffer`為`{ type: 'Buffer', data: [...] }`),`BigInt64Array`、`BigUint64Array`被拒 | 收到者為原種類(`Buffer`於瀏覽器為`Uint8Array`) | 移除自行轉回之程式;兩端一起更新,較舊之一端不能讀這些型別 |
 
 ### 晚於1.0.129之版本(線上格式不變,與先前之協定2版本互通)
 

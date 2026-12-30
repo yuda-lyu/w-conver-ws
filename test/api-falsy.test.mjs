@@ -47,6 +47,34 @@ describe('api-falsy', function() {
         }
     })
 
+    it('各種型別陣列、DataView、Buffer、ArrayBuffer: 兩個方向皆以原種類往返(README〈值之往返〉)', async function() {
+        let bin = () => ({
+            f64: new Float64Array([1.5, -0.25]),
+            f32: new Float32Array([0.5]),
+            i16: new Int16Array([-2, 3]),
+            u32: new Uint32Array([4294967295]),
+            b64: new BigInt64Array([-5n]),
+            dv: new DataView(new Uint8Array([9, 8, 7]).buffer),
+            buf: Buffer.from('ab'),
+            ab: new Uint8Array([6, 5]).buffer,
+            arr: [new Uint8ClampedArray([255])],
+        })
+        let flat = (o) => Object.entries(o).map(([k, v]) => {
+            let x = Array.isArray(v) ? v[0] : v
+            let u8 = x instanceof ArrayBuffer ? new Uint8Array(x) : new Uint8Array(x.buffer, x.byteOffset, x.byteLength)
+            return `${k}:${x.constructor.name}:${Array.from(u8).join(',')}`
+        })
+        let { s, c } = await pair()
+        let got = null
+        s.wo.on('execute', (func, input, pm) => {
+            got = flat(input)
+            pm.resolve(bin())
+        })
+        let r = await c.wo.execute('f', bin())
+        assert.deepStrictEqual(got, flat(bin()))
+        assert.deepStrictEqual(flat(r), flat(bin()))
+    })
+
     it('execute輸出為undefined: 用戶端resolve undefined(不是null、不是reject)', async function() {
         let { s, c } = await pair()
         s.wo.on('execute', (func, input, pm) => pm.resolve(undefined))

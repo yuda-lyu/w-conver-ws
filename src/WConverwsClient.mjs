@@ -147,7 +147,7 @@ function parseOpt(opt) {
  * @param {Integer} [opt.ackTimeoutMs=30000] 輸入每片ack逾時毫秒數(≥1000)，同時為握手期限：自建立WebSocket起此時間內未完成握手(含升級與伺服器之hello)即中斷該連線並依退避重連
  * @param {Integer} [opt.partialTtlMs=60000] 輸入未組完訊息之存活毫秒數(≥1000)
  * @param {Integer} [opt.timeout=300000] 輸入execute與push之閒置逾時毫秒數(收到ack或回覆片段即重新計時)，0為不限
- * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，e為凍結之{ type, ... }(wsemi getTrace之形狀)，type為核心之'send-chunk'、'ack'、'ack-timeout'、'execute-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'hello-timeout'，及本層之'connect-timeout'、'heartbeat-timeout'、'reconnect-schedule'、'ws-error'，不含資料值
+ * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，e為凍結之{ type, ... }(wsemi getTrace之形狀)，type為核心之'send-chunk'、'ack'、'ack-timeout'、'execute-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'hello-timeout'、'token-late'(較舊之取權杖於其後才失敗，已不影響現行之會期)，及本層之'connect-timeout'、'heartbeat-timeout'、'reconnect-schedule'、'ws-error'，不含資料值
  * @param {Function} [opt.funLog] 輸入診斷輸出函數(label, safe, detail)=>{}(wsemi getDiag)
  * @param {Boolean} [opt.logDetail=false] 輸入console是否輸出遮罩後之細節
  * @param {Boolean} [opt.debug=false] 輸入opt無效時或有未宣告之鍵時是否警告(不含值)
