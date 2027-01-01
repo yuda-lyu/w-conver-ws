@@ -50,8 +50,11 @@ import Evem from 'wsemi/src/evem.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import isbol from 'wsemi/src/isbol.mjs'
+import chkValue from 'wsemi/src/chkValue.mjs'
 import { readSessionOpt, SESSION_OPT_KEYS, createClientSession } from 'w-conver-core/src/WConvercr.mjs'
-import { MAX_CONTROL_BYTES, MAX_FRAME_EXTRA, closeCodeOf, reasonOfCode, toU8, encodeChunk, encodeAck, encodeControl, decodeFrame } from './frame.mjs'
+import { MAX_CONTROL_BYTES, MAX_FRAME_EXTRA, closeCodeOf, reasonOfCode, unref, safeCode, toU8, encodeChunk, encodeAck, encodeControl, decodeFrame } from './frame.mjs'
 
 
 //本檔為ws轉接層: 只負責傳輸(WebSocket之建立、握手期限、重連與退避、心跳、關閉碼、線上格式之收送), 協定與會期(封套、分片、握手、呼叫、取消、逾時、資源上限、
@@ -66,22 +69,14 @@ let TAG = 'w-conver-ws client'
 let CLOSE_GRACE_MS = 5000
 
 
-//TIMER_MAX, 計時器可表示之毫秒上限
-let TIMER_MAX = 2147483647
+//REMOVED, 1.x之鍵: 與核心之鍵重複而移除(給了值即同步拋錯); 值為訊息內之改用說明
+let REMOVED = { maxPending: 'opt.maxPendingPerConn', maxPayload: 'opt.chunkBytes' }
 
 
-//REMOVED, 1.x之鍵: 與核心之鍵重複而移除(給了值即同步拋錯, 同w-conver-core對strSplitLength之寫法)
-let REMOVED = [
-    ['maxPending', 'maxPendingPerConn'],
-    ['maxPayload', 'chunkBytes'],
-]
-
-
-//KNOWN, 本端宣告之全部鍵(會期共用鍵取自核心; 已移除之鍵給了值即拋錯, 故亦為已宣告); opt.debug為true時對其餘自有鍵警告
+//KNOWN, 本端宣告之全部鍵(會期共用鍵取自核心; 已移除之鍵由讀取器視為已宣告); opt.debug為true時對其餘自有鍵警告
 let KNOWN = [
     ...SESSION_OPT_KEYS.client,
     'url', 'reconnection', 'reconnectionAttempts', 'reconnectionDelay', 'reconnectionDelayMax', 'randomizationFactor',
-    ...REMOVED.map(([k]) => k),
 ]
 
 
@@ -104,16 +99,10 @@ function isWsUrl(v) {
 }
 
 
-//isBol
-function isBol(v) {
-    return typeof v === 'boolean'
-}
-
-
-//safeCode, 錯誤碼(如ECONNREFUSED)只取大寫英數底線之短字串, 其餘為'unknown'
-function safeCode(err) {
-    let c = err !== null &amp;&amp; typeof err === 'object' ? err.code : undefined
-    return typeof c === 'string' &amp;&amp; /^[A-Z0-9_]{1,40}$/.test(c) ? c : 'unknown'
+//statusOf, 升級請求得非101之回應時之HTTP狀態碼: ws只於錯誤訊息載明; 其他錯誤與瀏覽器(不提供原因)為undefined
+function statusOf(err) {
+    let m = /^Unexpected server response: (\d{3})$/.exec(getErrorMessage(err))
+    return m === null ? undefined : Number(m[1])
 }
 
 
@@ -129,24 +118,17 @@ function safeCode(err) {
  * @returns {Object} 回傳解析結果
  */
 function parseOpt(opt) {
-    let rd = getOptReader(TAG, opt, { known: KNOWN })
+    let rd = getOptReader(TAG, opt, { known: KNOWN, removed: REMOVED }) //1.x之鍵(已移除)給了值(含讀取拋錯)即拋錯
 
     //會期共用鍵(含已移除之鍵strSplitLength、token與getToken、tokenType、timeout)
     let po = readSessionOpt(rd, 'client')
 
-    //1.x之鍵(已移除); 讀取拋錯者亦為給了值
-    for (let [k, use] of REMOVED) {
-        if (rd.status(k) !== 'absent') {
-            throw new Error(`invalid opt.${k}: removed, use opt.${use}`)
-        }
-    }
-
     //傳輸專屬鍵; url為連線目標: 給了而無效者不得改連預設之位址
     let url = rd.strict('url', 'ws://localhost:8080', isWsUrl, 'a ws: or wss: URL string without a fragment')
-    let reconnection = rd('reconnection', true, isBol, 'a boolean', 'true')
+    let reconnection = rd('reconnection', true, isbol, 'a boolean', 'true')
     let reconnectionAttempts = rd.read('reconnectionAttempts') === Infinity ? Infinity : rd.int('reconnectionAttempts', Infinity, { use: 'safe', min: 0 }, 'a non-negative integer or Infinity')
-    let reconnectionDelay = rd.int('reconnectionDelay', 1000, { use: 'safe', min: 100, max: TIMER_MAX }, `an integer from 100 to ${TIMER_MAX}`)
-    let reconnectionDelayMax = rd.int('reconnectionDelayMax', Math.max(5000, reconnectionDelay), { use: 'safe', min: reconnectionDelay, max: TIMER_MAX }, `an integer from reconnectionDelay to ${TIMER_MAX}`)
+    let reconnectionDelay = rd.int('reconnectionDelay', 1000, { use: 'timer', min: 100 }, 'an integer from 100 to 2147483647')
+    let reconnectionDelayMax = rd.int('reconnectionDelayMax', Math.max(5000, reconnectionDelay), { use: 'timer', min: reconnectionDelay }, 'an integer from reconnectionDelay to 2147483647')
     let randomizationFactor = rd.num('randomizationFactor', 0.5, { min: 0, max: 1 }, 'a number from 0 to 1')
 
     return {
@@ -174,6 +156,7 @@ function parseOpt(opt) {
  * 斷線: 傳輸中斷時已送出任一片之execute、push reject'disconnected'(不於重連後補送), 尚在等候握手(伺服器hello)之呼叫跨重連保留至其自身逾時、signal或永久關閉.
  * 伺服器停止(關閉碼4001)時在途呼叫reject'disconnected by server'並發error('disconnected by server')，其後依退避重連(伺服器重啟後自動恢復)；握手被拒(4002)、協定錯誤(4003)、版本不合(4004)為永久關閉.
  * 重連: 傳輸中斷(含握手逾時、心跳逾時)後依退避重連，延遲為min(reconnectionDelayMax, reconnectionDelay × 2^n)加上±randomizationFactor之隨機偏移(n為連續失敗次數，握手通過後歸零)、結果夾在0～reconnectionDelayMax；
+ * 連不上(被拒、逾時、升級請求得非101之回應、握手完成前中斷): 每次失敗發觀察事件'connect-failed'，每一段連不上之期間(自第一次失敗至握手通過)發一次error('can not connect')；呼叫不因此落定，仍等候至連上或其自身逾時；已連上而中斷者於其後第一次重連失敗時才發.
  * reconnection為false或重連次數用盡者，於傳輸中斷時即為終止(不論該次中斷之原因，含伺服器停止之4001): 發一次error('disconnected')，其後之呼叫reject'disconnected'(該次在途呼叫仍依其中斷原因落定，如4001者reject'disconnected by server').
  *
  * @class
@@ -194,7 +177,7 @@ function parseOpt(opt) {
  * @param {Integer} [opt.ackTimeoutMs=30000] 輸入每片ack逾時毫秒數(≥1000)，同時為握手期限：自建立WebSocket起此時間內未完成握手(含升級與伺服器之hello)即中斷該連線並依退避重連
  * @param {Integer} [opt.partialTtlMs=60000] 輸入未組完訊息之存活毫秒數(≥1000)
  * @param {Integer} [opt.timeout=300000] 輸入execute與push之閒置逾時毫秒數(收到ack或回覆片段即重新計時)，0為不限
- * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，e為凍結之{ type, ... }(wsemi getTrace之形狀)，type為核心之'send-chunk'、'ack'、'ack-timeout'、'execute-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'hello-timeout'、'token-late'(較舊之取權杖於其後才失敗，已不影響現行之會期)，及本層之'connect-timeout'、'heartbeat-timeout'、'reconnect-schedule'、'ws-error'，不含資料值
+ * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，e為凍結之{ type, ... }(wsemi getTrace之形狀)，type為核心之'send-chunk'、'ack'、'ack-timeout'、'execute-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'hello-timeout'、'token-late'(較舊之取權杖於其後才失敗，已不影響現行之會期)，'connect-failed'(每次建立連線失敗，{ attempt, status }，attempt為本段連不上期間之第幾次、status為HTTP狀態碼，取不到者無此鍵，瀏覽器恆無)，及本層之'connect-timeout'、'heartbeat-timeout'、'reconnect-schedule'、'ws-error'，不含資料值
  * @param {Function} [opt.funLog] 輸入診斷輸出函數(label, safe, detail)=>{}(wsemi getDiag)
  * @param {Boolean} [opt.logDetail=false] 輸入console是否輸出遮罩後之細節
  * @param {Boolean} [opt.debug=false] 輸入opt無效時或有未宣告之鍵時是否警告(不含值)
@@ -300,14 +283,10 @@ function WConverwsClient(opt) {
         }
         catch (err) {}
         if (att.closeTimer === null) {
-            att.closeTimer = setTimeout(() => {
+            att.closeTimer = unref(setTimeout(() => {
                 att.closeTimer = null
                 terminateWs(att)
-            }, CLOSE_GRACE_MS)
-            try {
-                att.closeTimer.unref()
-            }
-            catch (err) {}
+            }, CLOSE_GRACE_MS))
         }
     }
 
@@ -360,9 +339,16 @@ function WConverwsClient(opt) {
     }
 
     //afterDisconnect, 傳輸中斷(暫時)之後: 依退避重連; 不會再重連者(reconnection為false、次數用盡)為終止(不論該次中斷之原因, 含伺服器停止之4001)
-    function afterDisconnect() {
+    //att為該次連線({ passed, status, err }): 通過握手前即結束者為連不上, 先通報核心(次數、期間與只通知一次由核心判定)再排定重連, 通知之內同步close()者不留計時器
+    function afterDisconnect(att) {
         if (ended) {
             return
+        }
+        if (!att.passed) {
+            guardCore('connect fail failed', () => cs.onConnectFail({ status: att.status, retry: willRetry(), getDetail: () => att.err }))
+            if (ended) {
+                return
+            }
         }
         if (willRetry()) {
             let delay = calcDelay(attemptsUsed)
@@ -389,7 +375,7 @@ function WConverwsClient(opt) {
         endAtt(att)
         terminateWs(att)
         guardCore('disconnect failed', () => cs.onDisconnect({ reason: 'disconnected', code: 'disconnected' })) //核心無現行連線(尚未onConnect)者為空操作
-        afterDisconnect()
+        afterDisconnect(att)
     }
 
     //sendFrame, 送出一個二進位框(連線非開啟時拋錯, 呼叫端視為未送出)
@@ -470,8 +456,8 @@ function WConverwsClient(opt) {
             return //同一連線重複之hello忽略
         }
         att.helloed = true
-        cs.onHello({ v: obj.v, chunkBytes: obj.chunkBytes, maxMessageBytes: obj.maxMessageBytes })
-        if (ended || att.dead || att !== cur) {
+        att.passed = cs.onHello({ v: obj.v, chunkBytes: obj.chunkBytes, maxMessageBytes: obj.maxMessageBytes })
+        if (!att.passed || ended || att.dead || att !== cur) {
             return //核心判定版本不合等而永久關閉
         }
         if (att.connectTimer !== null) {
@@ -481,7 +467,7 @@ function WConverwsClient(opt) {
         attemptsUsed = 0
         //heartbeatMs為傳輸專屬欄位(伺服端hello可不帶; 0為停用): 給了而非0或1000～600000之整數者, 計一次協定違規(核心之違規處置)並不啟動偵測
         let hb = obj.heartbeatMs
-        let hbOk = hb === undefined || hb === 0 || (Number.isSafeInteger(hb) &amp;&amp; hb >= 1000 &amp;&amp; hb &lt;= 600000)
+        let hbOk = hb === undefined || hb === 0 || chkValue(hb, 'N3', 'heartbeatMs', { int: true, min: 1000, max: 600000 }).ok
         if (!hbOk) {
             cs.onViolation()
             if (ended || att.dead || att !== cur) {
@@ -552,7 +538,7 @@ function WConverwsClient(opt) {
             //伺服器停止: 暫時中斷, 依退避重連(伺服器重啟後自動恢復)
             markEnd()
             guardCore('disconnect failed', () => cs.onDisconnect({ reason: r, code: r }))
-            afterDisconnect()
+            afterDisconnect(att)
         }
         else {
             //其他關閉碼(含1006): 傳輸異常, 暫時中斷
@@ -560,7 +546,7 @@ function WConverwsClient(opt) {
             if (opened) {
                 guardCore('disconnect failed', () => cs.onDisconnect({ reason: 'disconnected', code: 'disconnected' }))
             }
-            afterDisconnect()
+            afterDisconnect(att)
         }
     }
 
@@ -609,7 +595,7 @@ function WConverwsClient(opt) {
                 markEnd()
                 terminateWs(att)
                 Promise.resolve().then(() => {
-                    afterDisconnect()
+                    afterDisconnect(att)
                 })
             },
         }
@@ -647,7 +633,7 @@ function WConverwsClient(opt) {
                 //核心非預期拋錯: 視為本次連線失敗, 依退避重連
                 markEnd()
                 diag('hello failed', undefined, () => err, 'error')
-                afterDisconnect()
+                afterDisconnect({ passed: false, err })
                 return
             }
             let n = 1 + new TextEncoder().encode(JSON.stringify(helloObj)).byteLength
@@ -655,7 +641,7 @@ function WConverwsClient(opt) {
             return
         }
 
-        let att = { g, ws: null, conn: null, opened: false, helloed: false, dead: false, closed: false, acks: new Map(), ackSeq: 0, connectTimer: null, hbTimer: null, closeTimer: null, seen: true, idle: 0 }
+        let att = { g, ws: null, conn: null, opened: false, helloed: false, passed: false, status: undefined, err: undefined, dead: false, closed: false, acks: new Map(), ackSeq: 0, connectTimer: null, hbTimer: null, closeTimer: null, seen: true, idle: 0 }
         att.conn = makeConn(att)
         cur = att
         let ws = null
@@ -692,8 +678,10 @@ function WConverwsClient(opt) {
                     if (att.dead || att !== cur) {
                         return
                     }
-                    //傳輸層之錯誤只進觀察事件, 不進診斷輸出(重連期間每次失敗皆會觸發, 其後之close事件依關閉碼處置)
+                    //傳輸層之錯誤只進觀察事件(重連期間每次失敗皆會觸發, 其後之close事件依關閉碼處置); 留待連不上之通報取用
                     markEnd() //error之後必有close
+                    att.status = statusOf(err)
+                    att.err = err
                     if (trace) {
                         trace('ws-error', { code: safeCode(err) })
                     }
@@ -711,7 +699,7 @@ function WConverwsClient(opt) {
             att.dead = true
             markEnd()
             diag('can not create websocket', undefined, undefined, 'error')
-            afterDisconnect()
+            afterDisconnect(att)
             return
         }
         att.ws = ws
@@ -821,7 +809,7 @@ export default WConverwsClient
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 31 2026 04:22:48 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Jan 02 2027 04:49:11 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

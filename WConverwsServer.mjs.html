@@ -54,8 +54,9 @@ import getTrace from 'wsemi/src/getTrace.mjs'
 import genID from 'wsemi/src/genID.mjs'
 import iseint from 'wsemi/src/iseint.mjs'
 import cint from 'wsemi/src/cint.mjs'
+import pm2resolve from 'wsemi/src/pm2resolve.mjs'
 import { readSessionOpt, SESSION_OPT_KEYS, createServerSession } from 'w-conver-core/src/WConvercr.mjs'
-import { MAX_FRAME_EXTRA, closeCodeOf, toU8, encodeChunk, encodeAck, encodeControl, decodeFrame } from './frame.mjs'
+import { MAX_FRAME_EXTRA, closeCodeOf, unref, safeCode, toU8, encodeChunk, encodeAck, encodeControl, decodeFrame } from './frame.mjs'
 
 
 //本檔為ws轉接層: 只負責傳輸(http伺服器與ws升級、線上格式之收送、心跳、關閉碼、停止時之拆除), 協定與會期(封套、分片、握手、請求與回覆、推送、取消、逾時、資源上限、
@@ -74,18 +75,14 @@ let STOP_DRAIN_MS = 2000
 let CLOSE_GRACE_MS = 5000
 
 
-//REMOVED, 1.x之鍵: 與核心之鍵重複而移除(給了值即同步拋錯, 同w-conver-core對strSplitLength之寫法)
-let REMOVED = [
-    ['maxPending', 'maxPendingPerConn'],
-    ['maxPayload', 'chunkBytes'],
-]
+//REMOVED, 1.x之鍵: 與核心之鍵重複而移除(給了值即同步拋錯); 值為訊息內之改用說明
+let REMOVED = { maxPending: 'opt.maxPendingPerConn', maxPayload: 'opt.chunkBytes' }
 
 
-//KNOWN, 本端宣告之全部鍵(會期共用鍵取自核心; 已移除之鍵給了值即拋錯, 故亦為已宣告); opt.debug為true時對其餘自有鍵警告
+//KNOWN, 本端宣告之全部鍵(會期共用鍵取自核心; 已移除之鍵由讀取器視為已宣告); opt.debug為true時對其餘自有鍵警告
 let KNOWN = [
     ...SESSION_OPT_KEYS.server,
     'port', 'host', 'heartbeatMs',
-    ...REMOVED.map(([k]) => k),
 ]
 
 
@@ -103,25 +100,6 @@ function isHeartbeat(v) {
 //isHost, 非空白字串
 function isHost(v) {
     return typeof v === 'string' &amp;&amp; v.trim() !== ''
-}
-
-
-//refTimer, 計時器不阻止行程結束(Node)
-function unref(t) {
-    try {
-        if (t &amp;&amp; typeof t.unref === 'function') {
-            t.unref()
-        }
-    }
-    catch (err) {}
-    return t
-}
-
-
-//safeCode, 錯誤碼(如ws之WS_ERR_*、ECONNRESET)只取大寫英數底線之短字串, 其餘為'unknown'
-function safeCode(err) {
-    let c = err !== null &amp;&amp; typeof err === 'object' ? err.code : undefined
-    return typeof c === 'string' &amp;&amp; /^[A-Z0-9_]{1,40}$/.test(c) ? c : 'unknown'
 }
 
 
@@ -156,17 +134,10 @@ function onHttp(req, res) {
  * @returns {Object} 回傳解析結果
  */
 function parseOpt(opt) {
-    let rd = getOptReader(TAG, opt, { known: KNOWN })
+    let rd = getOptReader(TAG, opt, { known: KNOWN, removed: REMOVED }) //1.x之鍵(已移除)給了值(含讀取拋錯)即拋錯
 
     //會期共用鍵(含已移除之鍵strSplitLength與verifyConn)
     let po = readSessionOpt(rd, 'server')
-
-    //1.x之鍵(已移除); 讀取拋錯者亦為給了值
-    for (let [k, use] of REMOVED) {
-        if (rd.status(k) !== 'absent') {
-            throw new Error(`invalid opt.${k}: removed, use opt.${use}`)
-        }
-    }
 
     //傳輸專屬鍵; port與host為監聽之位址: 給了而無效者不得改聽預設之位址
     let port = rd.strictInt('port', 8080, { use: 'listenPort' }, 'an integer from 0 to 65535')
@@ -206,10 +177,11 @@ function parseOpt(opt) {
  * @param {Integer} [opt.maxPendingBytesPerConn] 輸入每連線組裝中位元組上限(≥maxMessageBytes)，預設maxMessageBytes
  * @param {Integer} [opt.maxPendingBytesTotal] 輸入全部連線組裝中位元組上限(≥maxPendingBytesPerConn)，預設max(4×maxMessageBytes, maxPendingBytesPerConn)
  * @param {Integer} [opt.maxInflightPerConn=64] 輸入每連線請求名額(1～1024)：處理中之execute與回覆外送中者合計，回覆全部片段獲ack才釋放；推送外送達此數時pushAll、pushTo以'server busy'落定，預設64
+ * @param {Integer} [opt.maxConns=10000] 輸入同時連線數上限(1～1000000)，預設10000；自升級完成起算(含尚未通過握手者)，連線結束即扣除；達上限時新連線之升級請求回HTTP 503，已連上者不受影響，用戶端依退避重試，有名額後自動連上；每次拒絕發觀察事件'conn-refused'，每一段滿載期間發一次error('server busy')
  * @param {Integer} [opt.window=4] 輸入送出時同時未ack之片數上限(1～16)，預設4
  * @param {Integer} [opt.ackTimeoutMs=30000] 輸入每片ack逾時毫秒數(≥1000)，同時為握手期限，預設30000
  * @param {Integer} [opt.partialTtlMs=60000] 輸入未組完訊息之存活毫秒數(≥1000)，預設60000
- * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，e為凍結之{ type, ... }(wsemi getTrace之形狀)，type為核心之'send-chunk'、'ack'、'ack-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'reply-dropped'、'verify-late'、'hello-timeout'、'stop'，及本層之'heartbeat-tick'、'heartbeat-timeout'、'ws-error'、'stop-drain-timeout'，不含資料值
+ * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，e為凍結之{ type, ... }(wsemi getTrace之形狀)，type為核心之'send-chunk'、'ack'、'ack-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'reply-dropped'、'verify-late'、'hello-timeout'、'stop'、'conn-refused'(因連線數達上限而拒絕，{ count, max })，及本層之'heartbeat-tick'、'heartbeat-timeout'、'ws-error'、'stop-drain-timeout'，不含資料值
  * @param {Function} [opt.funLog] 輸入診斷輸出函數(label, safe, detail)=>{}(wsemi getDiag)，給予時診斷只交給它
  * @param {Boolean} [opt.logDetail=false] 輸入console是否輸出遮罩後之細節，預設false
  * @param {Boolean} [opt.debug=false] 輸入opt無效或有未宣告之鍵時是否警告(不含值)，預設false
@@ -305,6 +277,12 @@ function WConverwsServer(opt) {
         server,
         maxPayload: po.chunkBytes + MAX_FRAME_EXTRA, //控制訊框(≤16KiB)與一片(chunkBytes + 標頭)皆在內; 超過者ws以1009關閉
         perMessageDeflate: false, //訊框為已分片之二進位, 壓縮只增加CPU與解壓放大之風險
+        //升級之前判定連線數上限(判定與通知由核心負責): 不足者回503, 用戶端視為暫時失敗而依退避重試; 自此至登記於recs為同步, 不會超收
+        //停止中者照常升級, 由onConnection以4001關閉
+        verifyClient: (info, cb) => {
+            let ok = stopping || guardCore('admit failed', () => ss.admitConn(recs.size)) === true
+            cb(ok, 503)
+        },
     })
 
     //stopping, 停止中(stop()同步設定, 其後之連線一律以4001關閉、推送一律拒; 核心之會期亦於stop()返回之前結束)
@@ -634,14 +612,8 @@ function WConverwsServer(opt) {
                 hbTimer = unref(setInterval(sweep, po.heartbeatMs))
             }
             if (typeof po.funLog === 'function') {
-                try {
-                    let a = server.address()
-                    let r = po.funLog('listening', { port: a !== null &amp;&amp; typeof a === 'object' ? a.port : po.port, host: po.host })
-                    if (r &amp;&amp; typeof r.then === 'function') {
-                        r.then(null, () => {})
-                    }
-                }
-                catch (err) {}
+                let a = server.address()
+                pm2resolve(po.funLog)('listening', { port: a !== null &amp;&amp; typeof a === 'object' ? a.port : po.port, host: po.host }) //同步呼叫而不等待; 拋錯與拒絕皆隔離
             }
             resolve(true)
         })
@@ -804,7 +776,7 @@ export default WConverwsServer
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 31 2026 04:22:48 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Jan 02 2027 04:49:11 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
