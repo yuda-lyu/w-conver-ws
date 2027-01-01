@@ -488,7 +488,7 @@ describe('api-wiring', function() {
 
     describe('握手期限由轉接層自建立WebSocket起算(補正3)', function() {
 
-        it('升級完成而伺服器不回hello: ackTimeoutMs後trace connect-timeout, 中斷並依退避重連(早於核心之hello-timeout), 排隊之呼叫保留, 不發error', async function() {
+        it('升級完成而伺服器不回hello: ackTimeoutMs後trace connect-timeout, 中斷並依退避重連(早於核心之hello-timeout), 排隊之呼叫保留, 以連不上通知一次', async function() {
             let f = await fake(() => {}, { autoHello: false })
             let c = cli(f.url, { ackTimeoutMs: 1000 })
             let state = 'pending'
@@ -505,7 +505,7 @@ describe('api-wiring', function() {
             await f.conns[0].waitClose()
             assert.ok(!c.traces.evs.some((e) => e.type === 'hello-timeout'), '核心之期限不得先到')
             assert.strictEqual(state, 'pending')
-            assert.strictEqual(c.errors.length, 0)
+            assert.deepStrictEqual(c.errors, ['can not connect'])
             assert.ok(c.logs.some((l) => l.label === 'handshake timeout'))
         })
 

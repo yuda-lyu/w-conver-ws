@@ -41,8 +41,8 @@ let wo = new WConverwsClient({
     reconnectionDelayMax: 200,
     getToken: () => 'browser-token',
     onTrace: (e) => {
-        if (e.type === 'connect-timeout' || e.type === 'heartbeat-timeout' || e.type === 'reconnect-schedule' || e.type === 'ws-error') {
-            log({ ev: 'trace', type: e.type, delay: e.delay, attempt: e.attempt })
+        if (['connect-failed', 'connect-timeout', 'heartbeat-timeout', 'reconnect-schedule', 'ws-error'].includes(e.type)) {
+            log({ ev: 'trace', type: e.type, delay: e.delay, attempt: e.attempt, status: e.status })
         }
     },
     ...(cfg.opt || {}),

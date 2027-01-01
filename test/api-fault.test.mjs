@@ -261,6 +261,17 @@ describe('api-fault', function() {
             assert.strictEqual(p.isClosed(), false)
         })
 
+        it('連線數上限之判定(核心admitConn)拋錯: 該次升級回503而不放行, 診斷含成因, 行程存活, 其後之連線照常', async function() {
+            let s = await srv()
+            let f = fault('ss.admitConn')
+            await assert.rejects(peerOf(s), (err) => err.message === 'Unexpected server response: 503')
+            assert.strictEqual(f.hits, 1)
+            assert.ok(detailHas(s, 'admit failed', 'injected fault: ss.admitConn'))
+            assert.deepStrictEqual(s.errors, [])
+            let p2 = await peerOf(s)
+            assert.strictEqual((await p2.hello()).t, 'hello')
+        })
+
         it('連線建立中於登記之後非預期拋錯: 該連線被中斷、不留於連線表、核心之握手期限清除, 其後之連線照常', async function() {
             let s = await srv({ heartbeatMs: 1000, ackTimeoutMs: 1000 })
             let n = 0
@@ -394,6 +405,38 @@ describe('api-fault', function() {
             assert.ok(logged(c, 'disconnect failed'))
         })
 
+        it('連不上時核心onConnectFail拋錯: 診斷含成因, 重連照常排定並連上', async function() {
+            let port = await getFreePort()
+            let f = fault('cs.onConnectFail')
+            let c = cli(`ws://127.0.0.1:${port}`)
+            await c.traces.wait((e) => e.type === 'reconnect-schedule')
+            assert.strictEqual(f.hits, 1)
+            assert.ok(detailHas(c, 'connect fail failed', 'injected fault: cs.onConnectFail'))
+            let s = await srv({ port })
+            await waitConns(s, (ids) => ids.length === 1)
+        })
+
+        it('close()而對端不回關閉框: 先等對端, 滿5秒才強制中斷傳輸(不立即中斷, 亦不留置)', async function() {
+            let f0 = await fake()
+            let c = cli(f0.url)
+            await waitEvent(c.wo, 'connOpen')
+            let cut = new Promise((resolve, reject) => {
+                let t = setTimeout(() => reject(new Error('transport not terminated')), 15000) //防懸置上限
+                patch(WebSocket.prototype, 'terminate', (ori) => function() {
+                    if (!this._isServer) {
+                        clearTimeout(t)
+                        resolve(performance.now())
+                    }
+                    return ori.call(this)
+                })
+            })
+            f0.conns[0].ws._socket.pause() //對端停止讀取: 收不到關閉框, 故不回
+            let t0 = performance.now()
+            await c.wo.close()
+            let ms = await cut - t0
+            assert.ok(ms > 4900, `terminated after ${ms} ms`)
+        })
+
         it('握手逾時而結束本次連線時核心onDisconnect拋錯: 不使行程結束, 重連照常排定', async function() {
             let f0 = await fake(() => {}, { autoHello: false })
             let f = fault('cs.onDisconnect')
@@ -473,7 +516,11 @@ describe('api-fault', function() {
                 assert.strictEqual(f.hits, 1)
                 assert.ok(detailHas(c, 'hello failed', `injected fault: ${entry}`))
                 assert.strictEqual(c.traces.evs.filter((e) => e.type === 'reconnect-schedule').length, 1)
-                assert.deepStrictEqual(c.errors, [])
+                assert.deepStrictEqual(c.traces.evs.filter((e) => e.type === 'connect-failed').map((e) => e.attempt), [1])
+                assert.deepStrictEqual(c.errors, ['can not connect']) //握手未完成即中斷
+                if (entry === 'cs.hello') {
+                    assert.ok(detailHas(c, 'can not connect', `injected fault: ${entry}`)) //尚無傳輸: 連不上之通報帶該拋錯
+                }
             })
         }
 
@@ -501,6 +548,7 @@ describe('api-fault', function() {
                     let labels = []
                     let c = cli(url, {
                         reconnection: false,
+                        timeout: 5000, //未落定者以timeout現形, 不懸置至檔內之時限
                         funLog: (l) => {
                             labels.push(l)
                             if (closing && l === label) {

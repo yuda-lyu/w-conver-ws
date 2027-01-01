@@ -1,6 +1,11 @@
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import isstr from 'wsemi/src/isstr.mjs'
+
+
 //本檔為線上格式之編解碼(兩端共用同一份, 內部使用, 非建置入口): 資料片、ack、控制訊框與關閉碼之對照.
 //協定與會期(封套、分片、握手、請求與回覆、推送、取消、逾時、資源上限、違規處置)一律由w-conver-core負責, 本檔只決定一片或一個控制訊息如何裝進一個WebSocket二進位框;
 //解碼只做訊框本身之格式檢查, 其內容之合法性(id格式、seq與total之範圍、酬載長度、ack之code是否屬表)由核心驗證, 此處不重複.
+//另放兩端共用之傳輸小工具(unref、safeCode).
 //規則帳本見sgud/rule/rulebook.md〈線上格式〉
 
 
@@ -54,7 +59,7 @@ let encoder = new TextEncoder()
 let decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 
-//isU32, 是否為0～4294967295之整數
+//isU32, 是否為0～4294967295之整數; 每片執行, 自寫: 改用wsemi之chkValue、u8arr2bs(latin1同)後小片之編碼慢1.6～4.7倍、解碼慢約1.3倍
 function isU32(v) {
     return Number.isInteger(v) && v >= 0 && v <= 4294967295
 }
@@ -71,13 +76,37 @@ function isAscii(s) {
 }
 
 
-//latin1, 位元組 → 字串(每個位元組一個字元, 不解碼; 合法性由核心驗證)
+//latin1, 位元組 → 字串(每個位元組一個字元, 不解碼; 合法性由核心驗證); 自寫之理由同isU32
 function latin1(u8, from, to) {
     let s = ''
     for (let i = from; i < to; i++) {
         s += String.fromCharCode(u8[i])
     }
     return s
+}
+
+
+//unref, 計時器不阻止行程結束(Node; 瀏覽器之計時器無此方法); 回傳原計時器
+function unref(t) {
+    try {
+        if (t && typeof t.unref === 'function') {
+            t.unref()
+        }
+    }
+    catch (err) {}
+    return t
+}
+
+
+//safeCode, 錯誤碼(如ws之WS_ERR_*、ECONNREFUSED)只取大寫英數底線之短字串, 其餘(含讀取拋錯)為'unknown'
+function safeCode(err) {
+    try {
+        let c = err !== null && typeof err === 'object' ? err.code : undefined
+        return typeof c === 'string' && /^[A-Z0-9_]{1,40}$/.test(c) ? c : 'unknown'
+    }
+    catch (e) {
+        return 'unknown'
+    }
 }
 
 
@@ -167,7 +196,7 @@ function encodeAck(ackId, ok, code) {
  * @returns {Uint8Array} 回傳訊框; 不是含字串t之一般物件、無法序列化或過長者拋錯(呼叫端視為未送出)
  */
 function encodeControl(obj) {
-    if (obj === null || typeof obj !== 'object' || Array.isArray(obj) || typeof obj.t !== 'string') {
+    if (!isPlainObj(obj) || !isstr(obj.t)) {
         throw new Error('invalid control')
     }
     let bytes = encoder.encode(JSON.stringify(obj))
@@ -242,7 +271,7 @@ function decodeFrame(u8) {
         catch (err) {
             return null
         }
-        if (obj === null || typeof obj !== 'object' || Array.isArray(obj) || typeof obj.t !== 'string') {
+        if (!isPlainObj(obj) || !isstr(obj.t)) {
             return null
         }
         return { kind: 'control', obj }
@@ -261,6 +290,8 @@ export {
     CLOSE_CODES,
     closeCodeOf,
     reasonOfCode,
+    unref,
+    safeCode,
     toU8,
     encodeChunk,
     encodeAck,

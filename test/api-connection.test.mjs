@@ -283,14 +283,14 @@ describe('api-connection', function() {
             await assert.rejects(c.wo.execute('g', 2), (e) => e === 'protocol error')
         })
 
-        it('重連次數耗盡(reconnectionAttempts:2, 伺服器已不存在): 排程恰2次後永久關閉, error(disconnected)一次, 排隊與其後之呼叫皆disconnected', async function() {
+        it('重連次數耗盡(reconnectionAttempts:2, 伺服器已不存在): 排程恰2次後永久關閉, 先後發error(can not connect)與error(disconnected)各一次, 排隊與其後之呼叫皆disconnected', async function() {
             let port = await getFreePort() //無人監聽
             let c = cli(`ws://127.0.0.1:${port}`, { reconnectionAttempts: 2 })
             let queued = c.wo.execute('f', 1)
             await assert.rejects(queued, (e) => e === 'disconnected')
             let sched = c.traces.evs.filter((e) => e.type === 'reconnect-schedule')
             assert.deepStrictEqual(sched.map((e) => e.attempt), [1, 2])
-            assert.deepStrictEqual(c.errors, ['disconnected'])
+            assert.deepStrictEqual(c.errors, ['can not connect', 'disconnected'])
             await assert.rejects(c.wo.execute('g', 2), (e) => e === 'disconnected')
             assert.strictEqual(c.traces.evs.filter((e) => e.type === 'reconnect-schedule').length, 2)
         })
@@ -587,7 +587,28 @@ describe('api-connection', function() {
             assert.ok(dt >= 1700 && dt < 2900, `heartbeat-timeout於連線開啟後${dt}ms(期望約2000)`)
         })
 
-        for (let [name, v] of [['字串', '1000'], ['小於1000', 500], ['非整數', 1.5], ['負數', -1], ['大於600000', 700000], ['null', null], ['布林', true]]) {
+        it('伺服端hello之heartbeatMs為上限600000: 不計違規, 啟動心跳偵測', async function() {
+            let gaps = []
+            let ori = globalThis.setInterval
+            globalThis.setInterval = (...args) => {
+                gaps.push(args[1])
+                return ori(...args)
+            }
+            tr.onEnd(() => {
+                globalThis.setInterval = ori
+            })
+            let f = await fake(() => {}, { autoHello: { heartbeatMs: 600000 } })
+            let c = cli(f.url)
+            await waitEvent(c.wo, 'connOpen')
+            let pm = c.wo.execute('f', 1)
+            let ch = await f.conns[0].waitFrame((x) => x.kind === 'chunk')
+            f.conns[0].sendEnv({ t: 'res', state: 'success', output: 'ok' }, { id: ch.meta.id })
+            assert.strictEqual(await pm, 'ok')
+            assert.ok(gaps.includes(600000))
+            assert.ok(!c.traces.evs.some((e) => e.type === 'protocol-violation'))
+        })
+
+        for (let [name, v] of [['字串', '1000'], ['小於1000', 500], ['999', 999], ['非整數', 1000.5], ['負數', -1], ['大於600000', 700000], ['600001', 600001], ['null', null], ['布林', true]]) {
             it(`伺服端hello之heartbeatMs無效(${name}): 計一次協定違規(由核心計數), 不啟動心跳偵測, 連線仍可用`, async function() {
                 let f = await fake(() => {}, { autoHello: { heartbeatMs: v } })
                 let c = cli(f.url)
@@ -767,7 +788,7 @@ describe('api-connection', function() {
             old.on.close.call(old.ws, 1006, Buffer.from(''))
             old.on.message.call(old.ws, Buffer.from([3, ...Buffer.from(JSON.stringify({ t: 'hello', v: 2, chunkBytes: 16384, maxMessageBytes: 1 }))]), true)
             assert.deepStrictEqual(closes, [])
-            assert.deepStrictEqual(c.errors, [])
+            assert.deepStrictEqual(c.errors, ['can not connect']) //只為第一次之握手逾時, 遲到事件不另計
             let pm = c.wo.execute('f', 1)
             let ch = await peer2.waitFrame((x) => x.kind === 'chunk')
             peer2.sendEnv({ t: 'res', state: 'success', output: 5 }, { id: ch.meta.id })

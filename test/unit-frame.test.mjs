@@ -1,7 +1,7 @@
 import assert from 'assert'
 import {
     KIND_CHUNK, KIND_ACK, KIND_CONTROL, MAX_CONTROL_BYTES, MAX_FRAME_EXTRA, CODE_OTHER,
-    CLOSE_CODES, closeCodeOf, reasonOfCode, toU8, encodeChunk, encodeAck, encodeControl, decodeFrame
+    CLOSE_CODES, closeCodeOf, reasonOfCode, unref, safeCode, toU8, encodeChunk, encodeAck, encodeControl, decodeFrame
 } from '../src/frame.mjs'
 import { ERR_CODES } from 'w-conver-core/src/WConvercr.mjs'
 
@@ -194,7 +194,7 @@ describe('unit-frame', function() {
         })
 
         it('編碼拒收不是「含字串t之一般物件」者: null、undefined、陣列、字串、數字、缺t、t非字串', function() {
-            for (let v of [null, undefined, [], [{ t: 'x' }], 'x', 1, true, {}, { t: 1 }, { t: null }, { a: 'x' }]) {
+            for (let v of [null, undefined, [], [{ t: 'x' }], 'x', 1, true, {}, { t: 1 }, { t: null }, { a: 'x' }, new Date(0), new Map([['t', 'x']]), Object.assign(new Map(), { t: 'x' }), Object.assign(() => {}, { t: 'x' })]) {
                 assert.throws(() => encodeControl(v), /invalid control/)
             }
         })
@@ -258,6 +258,47 @@ describe('unit-frame', function() {
             let b = Buffer.from([1, 2, 3, 4])
             assert.strictEqual(toU8(b).buffer, b.buffer)
         })
+    })
+
+    describe('unref、safeCode', function() {
+
+        it('safeCode: 大寫英數底線而至多40字元之code原樣, 其餘(含讀取拋錯、已撤銷之Proxy)為unknown, 不拋錯', function() {
+            for (let code of ['ECONNREFUSED', 'WS_ERR_INVALID_UTF8', 'E1', 'A'.repeat(40)]) {
+                assert.strictEqual(safeCode(Object.assign(new Error('x'), { code })), code)
+                assert.strictEqual(safeCode({ code }), code)
+            }
+            let boom = Object.defineProperty(new Error('x'), 'code', {
+                get() {
+                    throw new Error('boom')
+                },
+            })
+            let revoked = Proxy.revocable({}, {})
+            revoked.revoke()
+            let bad = ['', 'a', 'E-1', 'E 1', 'E\n', 'A'.repeat(41), 5, null, undefined, {}, ['E1'], Object('E1')]
+            for (let v of [...bad.map((code) => ({ code })), null, undefined, 'E1', 5, [], new Date(0), new Map([['code', 'E1']]), Object.assign(() => {}, { code: 'E1' }), boom, revoked.proxy]) {
+                assert.strictEqual(safeCode(v), 'unknown')
+            }
+        })
+
+        it('unref: 呼叫計時器之unref並回傳原值; 無此函數或其拋錯者原樣回傳而不拋錯', function() {
+            let n = 0
+            let t = {
+                unref() {
+                    n += 1
+                    throw new Error('boom')
+                },
+            }
+            assert.ok(unref(t) === t)
+            assert.strictEqual(n, 1)
+            for (let v of [5, null, undefined, {}, { unref: 1 }]) { //瀏覽器之計時器為數字
+                assert.ok(unref(v) === v)
+            }
+            let real = setTimeout(() => {}, 1000)
+            unref(real)
+            assert.strictEqual(real.hasRef(), false)
+            clearTimeout(real)
+        })
+
     })
 
     describe('關閉碼表(規則帳本〈關閉碼〉)', function() {

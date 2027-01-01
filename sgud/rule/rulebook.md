@@ -48,6 +48,8 @@
 | 封套、分片與組裝、片標頭驗證、ack 碼、窗口送出 | **核心** | `encodeEnvelope`、`decodeEnvelope`、`splitBytes`、`sendChunks`、`createAssembler` 不於本套件使用(`unit-entry` 之識別字掃描守門) |
 | hello 協商(版本、片長範圍)、握手期限(伺服端:升級後未完成 hello;用戶端:自 `onConnect` 起算之 hello 逾時) | **核心** | 轉接層只把傳輸事件轉成核心入口;用戶端另有轉接層自建立 WebSocket 起算之期限(〈用戶端傳輸〉) |
 | 請求與回覆、推送、取消、逾時、`signal`、名額與外送上限、違規計數與處置 | **核心** | 計數站點只有核心之 `onViolation`(R-CR-21),轉接層不自己計數(T3) |
+| 連不上之通知:次數、期間、只通知一次、`connect-failed` 與 `error('can not connect')` | **核心**(`cs.onConnectFail`,R-CR-26) | 轉接層只於每次建立傳輸失敗時呼叫一次並交出 HTTP 狀態碼與原錯誤(〈用戶端傳輸〉);不自行計次、不自行發該 `error` |
+| 同時連線數上限:判定、`conn-refused` 與 `error('server busy')` | **核心**(`maxConns`、`ss.admitConn`,R-CR-27) | 轉接層計數(`recs.size`)並於升級前以 503 拒絕(〈上限與資源〉) |
 | 監聽者隔離、`error` 事件只發固定詞彙、診斷遮罩、`authSecrets` | **核心** | 事件由 `ss.emit`/`cs.emit` 發出;監聽者逐一隔離(wsemi `evEmit`) |
 | opt 讀取:共用鍵、`verifyConn`、`getToken`、`tokenType`、已移除之鍵(`strSplitLength`、`token`) | **核心**(`readSessionOpt`) | 轉接層以**同一個** `getOptReader` 先交 `readSessionOpt(rd, side)`,再讀傳輸專屬之鍵,每鍵只讀一次 |
 | 序列化(`undefined`、`NaN`、`Date`、`Error`、`Uint8Array`) | **核心** | 轉接層不另作轉換 |
@@ -82,6 +84,7 @@
 - 控制框之 `t`:`hello`(用戶端 → 伺服端:`{ t:'hello', v, chunkBytes, authorization }`;伺服端 → 用戶端:`{ t:'hello', v, chunkBytes, maxMessageBytes, heartbeatMs }`,`heartbeatMs` 為傳輸專屬鍵,核心之 hello 無此鍵,由 `sendControl` 補入)、`ping`(伺服端 → 用戶端,心跳)、`partial expired`(伺服端 → 用戶端,含字串 `id`).`t` 為其他值、`partial expired` 缺字串 `id`(用戶端端)、`t` 非字串者:`onViolation`.
 - ws 單框上限 `maxPayload = chunkBytes + 128`(`MAX_FRAME_EXTRA`;資料片標頭之格式上限為 1+4+1+255+4+4 = 269 位元組,但核心之 `id` 至多 64 字元,實際標頭 ≤ 78 ≤ 128;控制框 ≤ 16384 ≤ `chunkBytes`(≥ 16384)+ 128);超過者由 ws 以 1009 關閉(不進核心).`perMessageDeflate:false`(框為已分片之二進位,壓縮只增加 CPU 與解壓放大之風險);瀏覽器端 `binaryType='arraybuffer'`.
 - **解碼只做格式**:`decodeFrame(u8)` 回 `null`(解不出)或 `{ kind:'chunk', ackId, meta:{ id, seq, total }, bytes }`/`{ kind:'ack', ackId, ok, code }`/`{ kind:'control', obj }`;`null` 一律走 `onViolation`.
+- **wsemi 之取捨**:控制框之判定用 `isPlainObj` 與 `isstr`(25 輪之中位數,整個編碼與解碼之耗時比為 0.95～1.10 倍,未逾一成;對端送來者由 JSON 解出,判定結果不變).`isU32` 與 `latin1` 維持自寫:每片執行數次,改用 `chkValue`(N3)、`u8arr2bs` 者小片之編碼慢 1.6～4.7 倍、解碼慢約 1.3 倍.`unref`、`safeCode` 為兩端共用之傳輸小工具,只此一份;`safeCode` 對讀取拋錯者回 `'unknown'`(診斷不得因錯誤物件而拋錯).
 - **盤點**:`git grep -n "decodeFrame\|encodeChunk\|encodeAck\|encodeControl" -- src`(收端站點:兩個 `message` 處理;送端站點:`sendChunk`、`sendControl`、ack 回覆).
 - **測試**:`test/unit-frame.test.mjs`(手算之位元組向量,不以編碼器驗解碼器;每一種格式錯各一案;未知種類與隨機位元組)、`test/api-large.test.mjs`(片界 ±1)、`test/api-ack.test.mjs`.
 
@@ -118,9 +121,9 @@
 
 ## 〈上限與資源〉
 
-- **規則**:單一 ws 框上限 `chunkBytes + 128`(〈線上格式〉);`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`maxPendingBytesTotal`、`maxInflightPerConn`、`window`、`ackTimeoutMs`、`partialTtlMs` 之預設與範圍依核心(與 `w-conver-socketio` 相同);1.x 之 `maxPending`、`maxPayload` 已移除(給了值即同步拋錯,訊息同 `readSessionOpt` 對已移除鍵之寫法:`invalid opt.<鍵>: removed, use opt.<新鍵>`).兩端 hello 之 `chunkBytes` 取較小者(核心).未完成握手之連線以 `ackTimeoutMs` 為限(核心 `hello-timeout`);`stop()` 以 `STOP_DRAIN_MS`(2 秒)為排乾上限.
-- **盤點**:`git grep -n "MAX_FRAME_EXTRA\|STOP_DRAIN_MS\|CLOSE_GRACE_MS\|maxPayload" -- src`.
-- **測試**:`test/api-large.test.mjs`、`test/api-protocol-malformed.test.mjs`「超過maxPayload」、`test/unit-opt.test.mjs`(預設值、已移除之鍵).
+- **規則**:單一 ws 框上限 `chunkBytes + 128`(〈線上格式〉);`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`maxPendingBytesTotal`、`maxInflightPerConn`、`window`、`ackTimeoutMs`、`partialTtlMs` 之預設與範圍依核心(與 `w-conver-socketio` 相同);1.x 之 `maxPending`、`maxPayload` 已移除(給了值即同步拋錯,訊息同 `readSessionOpt` 對已移除鍵之寫法:`invalid opt.<鍵>: removed, use opt.<新鍵>`).兩端 hello 之 `chunkBytes` 取較小者(核心).未完成握手之連線以 `ackTimeoutMs` 為限(核心 `hello-timeout`);**同時連線數** `maxConns`(預設 10000,核心讀取與判定)於 `ws` 之 `verifyClient` 內以 `ss.admitConn(recs.size)` 判,`false` 者回 503:該處至連線登記於 `recs` 為同一個同步流程,故不會超收;`recs` 含尚未通過握手者,連線結束即刪除;停止中者照常升級而由 `onConnection` 以 4001 關閉;核心非預期拋錯者視為拒絕.閒置連線之記憶體(2027-01-02 量測,500 與 2000 條相減,已握手而無呼叫):每條之 JS 堆積約 7 KB、行程常駐記憶體約 20 KB,預設上限 10000 條約 200 MB;`stop()` 以 `STOP_DRAIN_MS`(2 秒)為排乾上限.
+- **盤點**:`git grep -n "MAX_FRAME_EXTRA\|STOP_DRAIN_MS\|CLOSE_GRACE_MS\|maxPayload\|admitConn" -- src`.
+- **測試**:`test/api-large.test.mjs`、`test/api-protocol-malformed.test.mjs`「超過maxPayload」、`test/unit-opt.test.mjs`(預設值、已移除之鍵)、`test/api-max-conns.test.mjs`(上限 1 與 2 之進出、只連線不握手者占滿、名額釋出後自動連上、已連上者不受影響、通知之次數、停止中).
 
 ## 〈遠端輸入〉
 
@@ -157,3 +160,4 @@
 
 - 2026-12-15:協定 2(與 1.x 不互通):二進位框＋ack;協定與會期核心改用 `w-conver-core`;`host` 預設 `127.0.0.1`;`token`(網址)→ `getToken`(hello 之 `authorization`);`strSplitLength`、`maxPending`、`maxPayload` 移除並於建構時同步拋錯;事件與方法之新對應見 README〈Breaking changes〉〈Upgrade Notes〉.
 - 2026-12-28(晚於 1.0.129;線上格式不變):連線目標(`url`、`port`、`host`)與 `opt` 本身給了而無效者由取預設改為同步拋錯;其餘改動逐項見 README〈Breaking changes〉.
+- 2027-01-02(晚於 1.0.132;線上格式不變):用戶端連不上而仍在重試時發 `error('can not connect')`;伺服端同時連線數上限預設 10000.

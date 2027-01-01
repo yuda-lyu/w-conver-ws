@@ -2,6 +2,7 @@ import assert from 'assert'
 import net from 'net'
 import { startServer, waitConns, createTracker } from './tools/harness.mjs'
 import { spawnChild, isGone } from './tools/child.mjs'
+import { startStatus } from './tools/badServer.mjs'
 
 
 //瀏覽器端之傳輸分支(規則帳本〈用戶端傳輸〉): 以子行程設定假window使環境判定為瀏覽器, 由w-websocket-client走瀏覽器分支, 以Node內建之原生WebSocket連線.
@@ -131,7 +132,20 @@ describe('api-browser-path', function() {
         let rs = await k.waitFor((x) => x.ev === 'trace' && x.type === 'reconnect-schedule')
         assert.strictEqual(typeof rs.delay, 'number')
         await k.waitNth((x) => x.ev === 'trace' && x.type === 'connect-timeout', 1) //第二次嘗試亦逾時(證明確實重連)
-        assert.strictEqual(k.count((x) => x.ev === 'error'), 0)
+        assert.strictEqual(k.count((x) => x.ev === 'error'), 1) //連不上之通知, 整段期間一次
+        assert.strictEqual(k.count((x) => x.ev === 'error' && x.msg === 'can not connect'), 1)
+        let first = await k.waitFor((x) => x.ev === 'trace' && x.type === 'connect-failed')
+        assert.deepStrictEqual({ attempt: first.attempt, status: first.status }, { attempt: 1, status: undefined })
         assert.ok(socks.length >= 2)
+    })
+
+    it('升級請求被回503: 瀏覽器之WebSocket不提供狀態碼, 觀察事件無status; error只一次, 持續重試', async function() {
+        let f = await startStatus(503)
+        tr.onEnd(() => f.close())
+        let k = kid(f.url)
+        let e = await k.waitNth((x) => x.ev === 'trace' && x.type === 'connect-failed', 2)
+        assert.deepStrictEqual({ attempt: e.attempt, status: e.status }, { attempt: 3, status: undefined })
+        assert.strictEqual(k.count((x) => x.ev === 'error'), 1)
+        assert.strictEqual(k.count((x) => x.ev === 'error' && x.msg === 'can not connect'), 1)
     })
 })

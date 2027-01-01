@@ -1,6 +1,6 @@
 # w-conver-ws 狀態
 
-> 現況(2026-12-29,`package.json` 版本 1.0.130;`heartbeatMs` 之警告合併為每行程一次晚於 1.0.130):「ws 轉接層＋共用核心 `w-conver-core`」,協定 2,與 1.x 不互通.`src` 匯入核心之 `SESSION_OPT_KEYS`,故所需核心為 1.0.13 以上(以 1.0.12 執行會於載入時失敗).藍圖見 `sgud/rule/rulebook.md`(〈核心與傳輸之界線〉、T1～T9;1.x 之 S1～S8、R1～R10 已移除,新協定下之對照見該檔〈1.x 案之對照〉).同形之範例為 `w-conver-socketio`.
+> 現況(2027-01-02,`package.json` 版本 1.0.132;連不上之通知與連線數上限晚於 1.0.132):「ws 轉接層＋共用核心 `w-conver-core`」,協定 2,與 1.x 不互通.`src` 匯入核心之 `SESSION_OPT_KEYS`,並使用其 `cs.onConnectFail`、`ss.admitConn` 與 `cs.onHello` 之回傳值,故所需核心為晚於 1.0.17 之版本(以 1.0.17 執行時,伺服端拒絕全部新連線,用戶端不會通過握手).藍圖見 `sgud/rule/rulebook.md`(〈核心與傳輸之界線〉、T1～T9;1.x 之 S1～S8、R1～R10 已移除,新協定下之對照見該檔〈1.x 案之對照〉).同形之範例為 `w-conver-socketio`.
 
 ## 現況
 
@@ -17,6 +17,8 @@
 | 詞彙(reject 值、`error`、`connClose` 取核心 `ERR_CODES`);每一則 `error` 之前皆有同一字串之診斷輸出 | 完成 | 〈失敗通道〉 | `test/api-failure`、`api-diag`、`api-connection` |
 | 身分:`getToken`(握手＋每請求)、`verifyConn`(握手＋每請求);權杖在 hello 之 `authorization`,不放網址;hello 框逾 16384 位元組者同 `getToken` 失敗;`verifyConn` 每次收到 `query`、`headers` 之淺複本 | 完成 | 〈身分驗證責任〉;核心 R-CR-09、R-CR-10 | `test/api-auth.test.mjs` |
 | 推送(`pushAll`、`pushTo`、用戶端 `push`、`stop()` 後同一同步堆疊內之推送被拒) | 完成 | 〈推送〉 | `test/api-push.test.mjs` |
+| 連不上之通知(每次失敗發 `connect-failed`,每段期間發一次 `error('can not connect')`;判定在核心) | 完成 | 〈用戶端傳輸〉;核心 R-CR-26 | `test/api-connect-fail`、`api-browser-path` |
+| 同時連線數上限(`maxConns`,預設 10000;達上限回 503,發 `conn-refused` 與每段一次之 `error('server busy')`;判定在核心) | 完成 | 〈上限與資源〉;核心 R-CR-27 | `test/api-max-conns` |
 | 上限與資源(單框 `chunkBytes + 128`、`maxMessageBytes`、名額、視窗、不協商壓縮) | 完成 | 〈上限與資源〉 | `test/api-large`、`api-protocol-malformed`、`unit-opt` |
 | 對端敵意輸入不使行程結束、不跨連線拼接、不寫入原型 | 完成 | 〈遠端輸入〉 | `test/api-protocol-malformed.test.mjs` |
 | 心跳(伺服端 ws ping＋控制框 ping,連續兩個完整間隔無來訊即中斷;對端之 ws ping 亦為來訊;用戶端依 hello 之 `heartbeatMs`〔未帶或 0 不偵測;給了而非 0 或 1000～600000 者計違規〕自建立計時器起算偵測) | 完成 | 〈生命週期〉 | `test/api-connection`、`api-browser-path`、`api-wiring` |
@@ -27,7 +29,16 @@
 | 建置入口匯出形式單一(Server／Client 只有 `default`);`dist/` 兩個 UMD 可載入並往返 | 完成;`toolg/gDistRollup.mjs` 之 `external`/`globals` 增 `http` | 〈進入檔〉、〈建置〉 | `test/unit-entry.test.mjs`、`test/api-dist.test.mjs` |
 | README(定位、與 `w-conver-socketio` 之差別、API、身分驗證責任、失敗通道、重連與關閉碼、線上格式、上限與資源、值之往返、Breaking changes、Upgrade Notes〈1.x → 2 對照表〉)、JSDoc、`srv.mjs`/`scla.mjs`/`web.html` | 完成 | — | — |
 
-測試:`test/` 18 個測試檔(`test/tools/` 為輔助),`npm test`(平行).
+測試:`test/` 20 個測試檔(`test/tools/` 為輔助),`npm test`(平行).
+
+## 驗證紀錄(2027-01-02,修正輪 cv2097,晚於 1.0.132)
+
+- 全套 `npm test`:528 passing、0 failing(w-conver-core 1.0.18).
+- 連不上之通知、同時連線數上限:新增 `test/api-connect-fail.test.mjs`(23 案)、`test/api-max-conns.test.mjs`(6 案)、`test/tools/badServer.mjs`;新測試配改前之 `src`:30 案轉紅.
+- 機械變異(改動行):207 項,首輪殺 155;存活 52 項中 26 項補案後轉被殺,26 項為等價(多為連線紀錄各欄之初值,改動行整行計入).
+- 新舊互通:用戶端與伺服端新舊共四種組合(小訊息、2.5 MB 上行與 3 MB 回覆、拒絕、推送、廣播、取消、驗證不過、關閉),輸出逐項相同.
+- 閒置連線之記憶體(500 與 2000 條相減,已握手而無呼叫):每條之 JS 堆積約 7 KB、行程常駐記憶體約 20 KB.
+- 下游以本版跑其測試:兩個自有套件,其一 125 passing、0 failing(內嵌之用戶端以本版重建);另一 791 passing、1 failing(該套件轉交傳輸選項之清單尚無 `maxConns`,須由其加入;其餘皆過).
 
 ## 驗證紀錄(2026-12-29,修正輪 cw1735)
 
@@ -56,7 +67,7 @@
 
 ## 對外介面(協定 2,與 `w-conver-socketio` 同名同義者逐一相同)
 
-- `WConverwsServer(opt)`:`port`(預設 8080,0 為系統配發,實際埠經 `funLog('listening', { port, host })`)、`host`(預設 `'127.0.0.1'`)、`heartbeatMs`、`verifyConn`、`chunkBytes`、`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`maxPendingBytesTotal`、`maxInflightPerConn`、`window`、`ackTimeoutMs`、`partialTtlMs`、`onTrace`、`funLog`、`logDetail`、`debug`;成員 `ready`、`stop()`、`pushAll()`、`pushTo()`;事件 `execute`、`clientPush`、`connChange`、`error`.
+- `WConverwsServer(opt)`:`port`(預設 8080,0 為系統配發,實際埠經 `funLog('listening', { port, host })`)、`host`(預設 `'127.0.0.1'`)、`heartbeatMs`、`verifyConn`、`chunkBytes`、`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`maxPendingBytesTotal`、`maxInflightPerConn`、`maxConns`、`window`、`ackTimeoutMs`、`partialTtlMs`、`onTrace`、`funLog`、`logDetail`、`debug`;成員 `ready`、`stop()`、`pushAll()`、`pushTo()`;事件 `execute`、`clientPush`、`connChange`、`error`.
 - `WConverwsClient(opt)`:`url`(預設 `ws://localhost:8080`)、`getToken`、`tokenType`、`reconnection`、`reconnectionAttempts`、`reconnectionDelay`、`reconnectionDelayMax`、`randomizationFactor`、`chunkBytes`、`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`window`、`ackTimeoutMs`、`partialTtlMs`、`timeout`、`onTrace`、`funLog`、`logDetail`、`debug`;成員 `execute()`、`push()`、`close()`;事件 `connOpen`、`connClose`、`connReconnect`、`serverPush`、`error`.
 - 核心:`w-conver-core/src/WConvercr.mjs`(本套件不提供轉出).
 
@@ -70,7 +81,7 @@
 - 伺服器 `stop()` 時尚在握手(排隊)之用戶端不知停止,持續重試至自身逾時.
 - 單一片 ack 逾時時核心以 `terminate` 中斷整條連線(同連線其他在途呼叫 `'disconnected'`,用戶端重連).
 - 伺服器 `maxInflightPerConn` 之請求名額計至回覆獲對端 ack 才釋放.
-- 伺服端同時連線數沒有上限(README〈限制〉已寫明;主控另案於核心統一處理,三個轉接層皆同).
+- 同時連線數上限(`maxConns`)為單一實例之合計,不分來源(README〈限制〉已寫明).
 - 瀏覽器端無法於接收時限制單框大小(原生 `WebSocket` 先緩衝整框).
 - 瀏覽器分支未以真瀏覽器驗(以 Node 內建 `WebSocket` 模擬);不檢查升級請求之 `Origin`.
 - 無 `address()` 之公開方法(實際埠經 `funLog('listening', …)` 取得,與 `w-conver-socketio` 同).

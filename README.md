@@ -39,7 +39,7 @@ An operator for websocket in nodejs and browser.
 
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
-| WConverwsServer | [opt], [opt.port], [opt.host], [opt.heartbeatMs], [opt.verifyConn], [opt.chunkBytes], [opt.maxMessageBytes], [opt.maxPendingPerConn], [opt.maxPendingBytesPerConn], [opt.maxPendingBytesTotal], [opt.maxInflightPerConn], [opt.window], [opt.ackTimeoutMs], [opt.partialTtlMs], [opt.onTrace], [opt.funLog], [opt.logDetail], [opt.debug] | 建立WebSocket伺服器(協定版本2; 與1.x不互通) |
+| WConverwsServer | [opt], [opt.port], [opt.host], [opt.heartbeatMs], [opt.verifyConn], [opt.chunkBytes], [opt.maxMessageBytes], [opt.maxPendingPerConn], [opt.maxPendingBytesPerConn], [opt.maxPendingBytesTotal], [opt.maxInflightPerConn], [opt.maxConns], [opt.window], [opt.ackTimeoutMs], [opt.partialTtlMs], [opt.onTrace], [opt.funLog], [opt.logDetail], [opt.debug] | 建立WebSocket伺服器(協定版本2; 與1.x不互通) |
 | WConverwsClient | [opt], [opt.url], [opt.getToken], [opt.tokenType], [opt.reconnection], [opt.reconnectionAttempts], [opt.reconnectionDelay], [opt.reconnectionDelayMax], [opt.randomizationFactor], [opt.chunkBytes], [opt.maxMessageBytes], [opt.maxPendingPerConn], [opt.maxPendingBytesPerConn], [opt.window], [opt.ackTimeoutMs], [opt.partialTtlMs], [opt.timeout], [opt.onTrace], [opt.funLog], [opt.logDetail], [opt.debug] | 建立WebSocket使用者(Node.js與Browser)端物件(協定版本2; 與1.x不互通) |
 
 <!-- wpt:api:end -->
@@ -214,9 +214,10 @@ await wos.stop()
 - 詞彙以`w-conver-core`之`ERR_CODES`為準(`import { ERR_CODES } from 'w-conver-core/src/WConvercr.mjs'`);reject值、`error`事件值與`connClose`之值皆屬其中,本套件不增列(例外:使用方自行給出之值——伺服器`pm.reject`之值[遮罩後]、`{ signal }`之`signal.reason`——原樣或遮罩後交給呼叫者,不屬固定詞彙).
 - 用戶端`execute`、`push`:成功resolve任何值(含`0`、`false`、`''`、`null`);失敗reject固定詞彙`'disconnected'`、`'disconnected by server'`、`'closed'`、`'timeout'`、`'permission denied'`、`'message too large'`、`'too many pending'`、`'server busy'`、`'partial expired'`、`'no handler'`、`'handler error'`、`'protocol error'`、`'protocol version mismatch'`、`'getToken failed'`、`'invalid …: …'`(參數無效),或伺服器`pm.reject`之值(遮罩後);以`{ signal }`中止者reject該`signal.reason`.
 - 斷線:傳輸中斷時,已送出任一片之`execute`、`push` reject `'disconnected'`(不於重連後補送),用戶端依退避自動重連;尚在等候握手(伺服器hello)之呼叫保留至重連後送出(各受自身`timeout`、`signal`約束).不會再重連者(`reconnection`為`false`,或重連次數耗盡)視為終止:排隊與其後之呼叫皆reject `'disconnected'`,用戶端發一次`error('disconnected')`,須另建用戶端.
+- 連不上:每一次建立連線失敗(連線被拒、逾時、升級請求得101以外之回應、握手完成前中斷)發觀察事件`connect-failed`(`{ attempt, status }`);每一段連不上之期間只發一次`error('can not connect')`,自第一次失敗起算,握手完成後才重新計.該事件表示**仍在重試**,不是關閉:用戶端依退避繼續重連,等候中之呼叫不因此落定(各受自身`timeout`、`signal`約束),伺服器可連上後自動恢復.已連上而中斷者照舊發`connClose`,其後第一次重連失敗時才發.`status`為HTTP狀態碼(如`401`、`503`),取不到者無此鍵(連線被拒、逾時,與瀏覽器之全部情形).原錯誤只進診斷(`funLog`、`logDetail`).不再重試者(`reconnection:false`之首次失敗、最後一次重試失敗)不發此事件而發`error('disconnected')`;已有確定原因而永久關閉者(握手被拒、協定錯誤、版本不合、`getToken`失敗、`close()`)亦不發.
 - 伺服器停止(`stop()`,關閉碼4001):已送出任一片之在途呼叫reject `'disconnected by server'`,用戶端發`error('disconnected by server')`、`connClose`之值為`'disconnected by server'`,**隨後仍依退避自動重連**;尚未送出者與其後之新呼叫排隊至重連後送出(伺服器於同一位址重啟後自動恢復,各受自身`timeout`、`signal`約束).不會再重連者(`reconnection:false`、重連次數耗盡)為終止:在途呼叫同樣reject `'disconnected by server'`,其後用戶端再發一次`error('disconnected')`並永久關閉(`connClose`仍為`'disconnected by server'`),排隊與其後之呼叫reject `'disconnected'`.握手被拒(4002)、協定錯誤(4003)、版本不合(4004)為永久關閉(見〈重連與關閉碼〉).
 - `close()`:恆resolve、冪等;其後之呼叫reject `'closed'`(用戶端已因他因永久關閉者,`close()`不改寫既有之終態;傳輸已中斷而不會再重連者,於該次之通知內呼叫亦同).
-- 邊界:①握手逾時(自建立WebSocket起`ackTimeoutMs`內未完成升級與hello)不發`error`:中斷該連線並依退避重連(經`funLog`之診斷與`onTrace`之`connect-timeout`得知).②`stop()`只通知已完成握手之用戶端;尚在握手中者以4001關閉,同樣依退避重連.③單一片之ack逾時(`ackTimeoutMs`)時,已交給傳輸之位元組無從收回,核心以異常中斷整條連線:該則呼叫reject `'timeout'`,同連線其他在途呼叫reject `'disconnected'`,用戶端自動重連;核心先以原原因完成本次斷線(`connClose`),重連之排程(或不會再重連時之`error('disconnected')`與永久關閉)才於其後發生.
+- 邊界:①握手逾時(自建立WebSocket起`ackTimeoutMs`內未完成升級與hello)計為一次連不上(見上列),中斷該連線並依退避重連;另有`funLog`之診斷`handshake timeout`與`onTrace`之`connect-timeout`.②`stop()`只通知已完成握手之用戶端;尚在握手中者以4001關閉,同樣依退避重連(計為一次連不上).③單一片之ack逾時(`ackTimeoutMs`)時,已交給傳輸之位元組無從收回,核心以異常中斷整條連線:該則呼叫reject `'timeout'`,同連線其他在途呼叫reject `'disconnected'`,用戶端自動重連;核心先以原原因完成本次斷線(`connClose`),重連之排程(或不會再重連時之`error('disconnected')`與永久關閉)才於其後發生.
 - 用戶端`push`成功resolve `undefined`;伺服器之`clientPush`不自動轉送其他用戶端(需轉送者於處理函數內呼叫`pushAll`或`pushTo`).
 - 建構時同步拋錯者只有:`opt`給了而非一般物件、已移除之鍵給了值、連線目標(用戶端`url`,伺服端`port`、`host`)給了而無效;訊息為`invalid opt.<鍵>: …`,不含所給之值.`undefined`與`null`為未給,取預設.其餘之鍵給了而無效者取預設,不拋錯;`opt.debug`為`true`時以console警告(每鍵每行程一次,不含值),未宣告之鍵(如拼錯者)亦同.
 - 用戶端握手前之`getToken`拋錯或reject:發`error('getToken failed')`並永久關閉(不以空token握手),其後之呼叫reject `'getToken failed'`;權杖過長使握手之hello訊框逾16384位元組者處置相同(不建立連線,診斷輸出載明訊框之長度);每則請求前之`getToken`失敗則該則reject `'getToken failed'`並發`error('getToken failed')`,用戶端不關閉.
@@ -237,7 +238,9 @@ await wos.stop()
 | 4003 | 任一端,協定錯誤(轉接層或核心之違規累計3次、握手前收資料片) | `protocol error` | `error('protocol error')`,永久關閉 |
 | 4004 | 任一端,版本不合 | `protocol version mismatch` | 同上,永久關閉 |
 | 4000 | 表外之原因(核心交來之其他`ERR_CODES`詞彙)之固定碼 | 原詞彙(寫於關閉框) | 不讀原因字串,視為傳輸異常:以`disconnected`通知核心,依退避重連 |
-| 其他(1006、1001、1011、伺服端送來之1000等) | 傳輸異常 | — | `connClose`('disconnected')後依退避重連 |
+| 其他(1006、1001、1011、伺服端送來之1000等) | 傳輸異常 | — | `connClose`('disconnected')後依退避重連;握手完成前者無`connClose`,計為一次連不上 |
+
+升級請求得101以外之回應者(如伺服端同時連線數已滿之503、反向代理之401)沒有關閉碼,計為一次連不上而依退避重連(見〈失敗通道〉).
 
 - `ws`接收層自行偵測之框錯誤(未遮罩框、超長框、非法UTF-8、保留位元、非法opcode等)不計入違規次數、不用4003:由`ws`立即以1002、1007、1009(緩衝片段數超限為1008)關閉該連線.伺服端偵測者發一次`error('protocol error')`;用戶端視為傳輸異常,依退避重連.
 - 退避:先取`base = min(reconnectionDelayMax, reconnectionDelay × 2^n)`(`n`為連續失敗次數,握手通過後歸零),加上`±randomizationFactor × base`之隨機偏移,結果再夾在0～`reconnectionDelayMax`(故偏移後不超過上限).`reconnectionDelay`≥100、預設1000;`reconnectionDelayMax`≥`reconnectionDelay`、預設`max(5000, reconnectionDelay)`.`reconnection:false`或連續失敗達`reconnectionAttempts`者不再重連(終止,見〈失敗通道〉).
@@ -261,17 +264,29 @@ await wos.stop()
 ### 上限與資源
 - 單一訊息、組裝中訊息數與位元組、請求名額、外送視窗等上限與惡意輸入之處置依核心,見`w-conver-core`之README〈資源上限與惡意輸入〉;預設值與`w-conver-socketio`相同(`chunkBytes` 512 KiB、`maxMessageBytes` 100 MiB[`chunkBytes`更大時取`chunkBytes`]、`maxPendingPerConn` 16、`maxInflightPerConn` 64、`window` 4、`ackTimeoutMs` 30秒、`partialTtlMs` 60秒).
 - 伺服器`maxInflightPerConn`(每連線,預設64):**請求名額**——`execute`自收到起占用一個名額,至其回覆之全部片段獲對端ack(或被取消、ack逾時、連線結束)才釋放,監聽者落定`pm`並不釋放;故慢速連線可能使新請求得`'too many pending'`(預期之背壓).**外送上限**——`pushAll`、`pushTo`於該連線之外送達此數時以`'server busy'`落定.
+- 伺服器`maxConns`(同時連線數上限,1～1000000,預設10000):自升級完成起算,**含尚未通過握手者**,連線結束即扣除;達上限時新連線之升級請求回HTTP 503,已連上者不受影響,用戶端視為暫時失敗而依退避重試,有名額後自動連上.每次拒絕發觀察事件`conn-refused`(`{ count, max }`),每一段滿載期間只發一次`error('server busy')`,連線數低於上限後才重新計.須調整者以`new WConverwsServer({ maxConns: 2000 })`設定;每條閒置連線之記憶體約7 KB(行程之常駐記憶體約20 KB;Node.js 26,Windows,已握手而無呼叫,由500條與2000條之差得出),據以乘上連線數估計.
 - 兩端hello之`chunkBytes`須為16384～1048576,不合者`'protocol version mismatch'`;兩端取較小者.
 - 伺服端對未完成握手之連線以`ackTimeoutMs`為限,逾時關閉(`onTrace`:`hello-timeout`);`verifyConn`於期限後才回覆者(`verify-late`)不補進連線清單.
 - 伺服端`stop()`以4001關閉全部連線後至多等2秒完成關閉交握,逾時強制中斷(`onTrace`:`stop-drain-timeout`)並關閉`http`伺服器,埠隨即可再監聽.
 
 ### 限制
-- **伺服端同時連線數沒有上限**:本套件不限制同時接受之連線數.上列各上限多為每連線之預算,全部連線共用者只有組裝中位元組(`maxPendingBytesTotal`);對外公開之服務須於上層(反向代理、防火牆等)限制連線數.
+- `maxConns`為單一伺服器實例全部連線之合計,不分來源;依來源或跨多個行程限制者,於上層(反向代理、防火牆等)設定.
+- 上列各上限多為每連線之預算,全部連線共用者為同時連線數(`maxConns`)與組裝中位元組(`maxPendingBytesTotal`).
+- 瀏覽器之用戶端取不到升級請求被拒之狀態碼(原生`WebSocket`不提供),`connect-failed`無`status`.
 
 ### 值之往返
 序列化規則依核心(wsemi obj2u8arr):`0`、`false`、`''`、`null`、`{}`、`[]`與各種型別陣列、`DataView`、`Buffer`、`ArrayBuffer`(直接、為物件屬性值或陣列元素)以原種類往返(`Buffer`於瀏覽器得`Uint8Array`;兩端皆須為晚於1.0.131之版本,較舊者只有`Uint8Array`、`Uint16Array`、`ArrayBuffer`如此);值為`undefined`之鍵消失;`NaN`、`±Infinity`成`null`;`-0`成`0`;`Date`成ISO字串;`Error`成`'Error: 訊息'`;`BigInt`與循環參照為`'invalid input: must be serializable'`(伺服端回覆與推送為`'invalid output: must be serializable'`).轉接層不另作轉換.
 
 ## Breaking changes
+
+### 晚於1.0.132之版本(線上格式不變,與先前之協定2版本互通)
+
+| 項目 | 改前 | 改後 | 使用端該怎麼改 |
+|---|---|---|---|
+| 用戶端連不上而仍在重試 | 不發`error` | 每一段連不上之期間發一次`error('can not connect')`,每次失敗發觀察事件`connect-failed` | 收到`error`即當成已關閉(如立即另建用戶端、結束行程)者,排除此詞彙:用戶端仍在重試,會自行恢復 |
+| 伺服端同時連線數 | (新增之上限) | 上限`maxConns`預設10000,達上限時新連線回HTTP 503並發`error('server busy')` | 須同時逾10000條連線者給`maxConns`;`error`監聽者若對任何值皆結束服務,排除`'server busy'` |
+| 以產生器函數(`function*`)作為`verifyConn`、`getToken`、`onTrace`、`funLog` | 視為函數,但其內容不會執行 | 視為給了而無效(`verifyConn`全部拒絕並發`error`,其餘不使用) | 改用一般函數或`async`函數 |
+| `funLog`回傳只有`then`之物件(非Promise) | 會呼叫其`then` | 不呼叫(本套件不等候亦不使用其結果) | 不必改;靠該呼叫才執行之工作改為於函數內直接執行 |
 
 ### 晚於1.0.131之版本(線上格式不變,與先前之協定2版本互通)
 

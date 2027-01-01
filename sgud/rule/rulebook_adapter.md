@@ -14,7 +14,8 @@
     | 站點 | 外部函數 | 返回後 | 判定 |
     |---|---|---|---|
     | 用戶端 `emitError`、`terminal` | `funLog`、`error` 監聽者、`cs.shutdown` | 只發固定字串;`ended`、`terminalPending` 已先記 | 已套 |
-    | 用戶端 `afterDisconnect` | `onTrace`(`reconnect-schedule`) | 無後續;計時器先登記 | 已套 |
+    | 用戶端 `afterDisconnect`(通報連不上) | `onTrace`(`connect-failed`)、`funLog`、`error` 監聽者(經 `cs.onConnectFail`) | 重查 `ended`:通知內同步 `close()` 者不排定重連 | 已套 |
+    | 用戶端 `afterDisconnect`(排定重連) | `onTrace`(`reconnect-schedule`) | 無後續;計時器先登記 | 已套 |
     | 用戶端 `failAttempt`、`onClose`(4001、其他) | `connClose`、`error` 監聽者(經 `cs.onDisconnect`) | `afterDisconnect` 重查 `ended`;`markEnd()` 先定案(`failAttempt` 由其呼叫端於第一個通知之前為之) | 已套 |
     | 用戶端 `onClose`(4002、4003、4004) | 同上 | 終態先記;`cs.shutdown` 以首個原因為準 | 已套 |
     | 用戶端心跳逾時、握手逾時 | `onTrace`、`funLog` | `failAttempt` 重查 `att.dead`;`markEnd()` 先定案 | 已套 |
@@ -92,6 +93,7 @@
   | 不會再重連之中斷(含 4000、其他關閉碼、握手逾時、心跳逾時、ack 逾時) | `disconnected` | 同左 | 轉接層 `terminal` |
   | `getToken` 失敗;權杖過長 | `getToken failed` | 同左 | 核心;轉接層 `terminal` |
   | 使用端 `close()` | 無 | 無 | — |
+  | 連不上而仍在重試(**非終止**:會期與排隊之呼叫不變) | `can not connect` | 同左,每段期間一次 | 核心 `onConnectFail` |
 
 - **盤點**:`git grep -n "emitError(\|terminal('\|shutdown('" -- src`(逐一核對屬 `ERR_CODES`);`git grep -n "emit('error'" -- src` → 恰 2 處(兩端之 `emitError` 內).
 - **測試**:`test/api-failure.test.mjs`、`test/api-diag.test.mjs`、`test/api-connection.test.mjs`.
@@ -126,10 +128,11 @@
   - **數值鍵收數字字串**:`port`、`heartbeatMs`、`reconnectionAttempts`、`reconnectionDelay`、`reconnectionDelayMax`、`randomizationFactor` 一律經 `rd.int`/`rd.num`/`rd.strictInt`,不自寫 `Number.isSafeInteger` 之判定(會拒收數字字串);`reconnectionAttempts` 另收 `Infinity`;`heartbeatMs` 之有效範圍不連續(0 或 1000～600000),以 `rd` 帶判定函數 `isHeartbeat`(兩段各一次 `iseint`)於同一次讀取判定後 `cint`;不得分兩次警告(`rd.int` 與 `rd.warn` 不共用「每鍵每行程一次」之紀錄,會警告兩次).
   - **未宣告之鍵**:`getOptReader` 之 `known` 為核心之 `SESSION_OPT_KEYS`、本層之鍵與已移除之鍵(模組常數 `KNOWN`);核心之鍵不在本套件另抄一份.新增傳輸專屬之鍵時一併加入.
 - **退避**:延遲 = `min(reconnectionDelayMax, reconnectionDelay × 2^n)` 加上 ±`randomizationFactor` 之隨機偏移(結果夾於 [0, max]);`n` 為連續失敗次數,握手通過(收到 hello)後歸零;`reconnectionAttempts` 為連續次數上限.trace `reconnect-schedule`(`{ delay, attempt }`).
-- **握手期限**(補正 3):由轉接層自**建立 WebSocket 起**計時(`ackTimeoutMs`),涵蓋升級與 hello,早於核心之期限(核心自 `onConnect` 起算);屆至:trace `connect-timeout`、診斷 `handshake timeout`(warn)、`failAttempt`(結束該連線、丟棄其後事件、`cs.onDisconnect`、依退避重連).取權杖之耗時不計入.
+- **連不上之通報**:每次傳輸(`att`)結束時 `afterDisconnect(att)` 於該次未通過握手(`att.passed`,取自 `cs.onHello` 之回傳)者呼叫一次 `cs.onConnectFail({ status, retry: willRetry(), getDetail })`,先於排定重連;其餘(次數、期間、只通知一次)由核心負責.`status` 由 `statusOf` 自 `ws` 之錯誤訊息 `Unexpected server response: N` 取得(`ws` 不以欄位提供;瀏覽器無).4002、4003、4004 與 `getToken` 失敗等有確定原因而永久關閉者不經此函數.
+- **握手期限**(補正 3):由轉接層自**建立 WebSocket 起**計時(`ackTimeoutMs`),涵蓋升級與 hello,早於核心之期限(核心自 `onConnect` 起算);屆至:trace `connect-timeout`、診斷 `handshake timeout`(warn)、`failAttempt`(結束該連線、丟棄其後事件、`cs.onDisconnect`、計為一次連不上、依退避重連).取權杖之耗時不計入.
 - **瀏覽器分支**:`w-websocket-client` 於 `window.document` 存在時用 `getGlobal().WebSocket`(原生),`binaryType='arraybuffer'`;`wsOptions`(`maxPayload`、`perMessageDeflate`)只 Node.js 端有作用;瀏覽器無 `terminate()` 者改 `close()`.原生 `WebSocket` 之 `close` 事件只帶碼,故用戶端以碼對照原因(〈關閉碼〉).未經 `w-websocket-client` 之缺口:無(`isBinary`、關閉碼、`binaryType` 皆由其現行介面取得).
 - **盤點**:`git grep -nE "\brd(\(|\.[a-zA-Z]+\()|getOptReader\(" -- src`;`git grep -n "new WSC\|WSC(" -- src`.
-- **測試**:`test/unit-opt.test.mjs`、`test/api-connection.test.mjs`「重連之退避」、`test/api-wiring.test.mjs`「握手期限由轉接層自建立WebSocket起算(補正3)」、`test/api-browser-path.test.mjs`.
+- **測試**:`test/unit-opt.test.mjs`、`test/api-connect-fail.test.mjs`(未啟動、401、503、不回應、握手前中斷、重啟後恢復、次數用盡、`reconnection:false`、監聽者內同步 `close()`)、`test/api-connection.test.mjs`「重連之退避」、`test/api-wiring.test.mjs`「握手期限由轉接層自建立WebSocket起算(補正3)」、`test/api-browser-path.test.mjs`.
 
 ## 〈觀察事件〉
 

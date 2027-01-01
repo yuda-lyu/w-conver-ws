@@ -287,6 +287,8 @@ describe('unit-opt', function() {
             }
             assert.strictEqual(CP({ reconnectionDelay: 300, reconnectionDelayMax: 300 }).reconnectionDelayMax, 300)
             assert.strictEqual(CP({ reconnectionDelay: 300, reconnectionDelayMax: 299 }).reconnectionDelayMax, 5000)
+            assert.strictEqual(CP({ reconnectionDelayMax: 2147483647 }).reconnectionDelayMax, 2147483647)
+            assert.strictEqual(CP({ reconnectionDelayMax: 2147483648 }).reconnectionDelayMax, 5000)
             assert.strictEqual(CP({ randomizationFactor: 0 }).randomizationFactor, 0)
             assert.strictEqual(CP({ randomizationFactor: 1 }).randomizationFactor, 1)
             for (let v of [-0.1, 1.1, NaN, 'x', null]) {

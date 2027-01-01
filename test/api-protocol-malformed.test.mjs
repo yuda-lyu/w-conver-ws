@@ -157,7 +157,7 @@ describe('api-protocol-malformed', function() {
             assert.strictEqual(r.output, 16000)
         })
 
-        it('用戶端收到超過其maxPayload之框: 以1009結束該連線並依退避重連, 不使行程結束, 不發error', async function() {
+        it('用戶端收到超過其maxPayload之框: 以1009結束該連線並依退避重連, 不使行程結束; 握手未完成即中斷者以連不上通知', async function() {
             let rs = await rawServer((conn, n) => {
                 if (n === 1) {
                     conn.send(frame(Buffer.alloc(8), { op: 2, mask: false, len: 20000 })) //宣告長度超過chunkBytes + 128
@@ -167,7 +167,7 @@ describe('api-protocol-malformed', function() {
             let c = tr.client(newClient(`ws://127.0.0.1:${rs.port}`, { chunkBytes: 16384 }))
             await c.traces.wait((e) => e.type === 'ws-error' && e.code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH')
             await c.traces.wait((e) => e.type === 'reconnect-schedule')
-            assert.deepStrictEqual(c.errors, [])
+            assert.deepStrictEqual(c.errors, ['can not connect'])
         })
     })
 
@@ -199,7 +199,7 @@ describe('api-protocol-malformed', function() {
                     await new Promise((resolve) => setTimeout(resolve, 20))
                 }
                 assert.ok(rs.conns.length >= 2, '應重連')
-                assert.deepStrictEqual(c.errors, [])
+                assert.deepStrictEqual(c.errors, ['can not connect']) //握手未完成即中斷
             })
         }
 
